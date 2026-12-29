@@ -109,6 +109,8 @@ A variant record stores every field of every variant at once. The variants do no
 
 A subrange is stored as its host type. Without `-range`, a value outside the subrange is kept. An index outside a Go array still stops the program, because the array has a fixed length.
 
+A pointer in a file is the address only, as in Free Pascal. It is valid as long as the same program also keeps the pointer in a variable, because Go frees memory that no variable points to.
+
 A run-time error is reported in one line on standard error, such as `runtime error: index out of range`, and the exit status is 2. Recursion without an end is reported by Go itself, with a stack trace.
 
 ## Benchmarks
