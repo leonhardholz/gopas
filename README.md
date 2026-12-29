@@ -97,7 +97,7 @@ The defaults are short-circuit `and` and `or`, no overflow check, no range check
 
 ## Translation
 
-`integer` is a Go `int`, `real` is `float64`, `char` is a byte, and `boolean` is `bool`. An array is a Go array. A set is a bit vector of the ordinals 0 through 255. A nested routine is a Go function, or a closure when it uses an enclosing variable. A `goto` out of a routine is a Go panic that the block with the label recovers. The runtime is copied into the generated program. `input` and `output` are standard input and standard output. `reset(input)` goes back to the start of a redirected file. It has no effect on a pipe or a terminal.
+`integer` is a Go `int`, `real` is `float64`, `char` is a byte, and `boolean` is `bool`. An array is a Go array. A set is a bit vector of the ordinals 0 through 255. A nested routine is a Go function, or a closure when it uses an enclosing variable. A `goto` inside a routine is a Go `goto`. One out of a routine is a panic that the block with the label recovers. A simple program variable that no routine uses is a local variable of `main`, and any other is global. The runtime is copied into the generated program. `input` and `output` are standard input and standard output. `reset(input)` goes back to the start of a redirected file. It has no effect on a pipe or a terminal.
 
 ## What the translation does not carry out
 
@@ -113,7 +113,7 @@ A subrange is stored as its host type. Without `-range`, a value outside the sub
 
 Both sides used the sources in `testdata/bench`. Free Pascal 3.2.2 was built with `-Miso -O3`. Compare gopas with Free Pascal on the same machine only: the two machines differ in processor, clock and cooling.
 
-AMD Ryzen 7 5700U laptop, one run of about a second:
+AMD Ryzen 7 5700U laptop, one run of about a second, with an earlier gopas that translated `goto` and program variables to slower code:
 
 | Program | gopas | Free Pascal |
 | --- | --- | --- |
@@ -124,8 +124,8 @@ Raspberry Pi 3 Model B+ (ARM, 1.4 GHz), Dhrystone with 5 million runs:
 
 | Program | gopas | Free Pascal |
 | --- | --- | --- |
-| Whetstone | 637 MWIPS (3.30 s) | 583 MWIPS (3.61 s) |
-| Dhrystone | 3.98 million/s (1.26 s) | 1.02 million/s (4.89 s) |
+| Whetstone | 816 MWIPS (2.57 s) | 582 MWIPS (3.61 s) |
+| Dhrystone | 4.24 million/s (1.18 s) | 1.02 million/s (4.92 s) |
 
 The Raspberry Pi figures are the median of seven runs on an otherwise idle system. The programs took turns, each run started below 58 °C, and the processor stayed at its full clock.
 
@@ -133,7 +133,7 @@ The Raspberry Pi figures are the median of seven runs on an otherwise idle syste
 
 ### Why Gopas is Faster
 
-Whetstone is mostly floating-point arithmetic, and there the two are close. Dhrystone also compares and copies text and calls many small procedures. The difference comes from these points, the largest first:
+Whetstone is mostly floating-point arithmetic, and there the difference is smaller. Dhrystone also compares and copies text and calls many small procedures. Its difference comes from these points, the largest first:
 
 - **Comparing packed arrays of char.** Free Pascal copies both arrays into short strings and compares those. gopas compares the arrays directly.
 - **Assigning string constants.** Free Pascal calls a general copy routine. In the translated program, the Go compiler copies the few bytes in place.
