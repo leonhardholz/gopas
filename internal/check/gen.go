@@ -3,6 +3,7 @@ package check
 import (
 	"fmt"
 	"go/format"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -67,32 +68,34 @@ func Generate(p *ast.Program, opt *Options) (string, []Error) {
 }
 
 type gen struct {
-	c        *checker
-	opt      Options
-	b        *strings.Builder
-	ind      int
-	n        int
-	tn       int
-	part     runtime.Part
-	needMax  bool
-	strs     map[int]bool
-	names    map[Type]string
-	queue    []Type
-	aliases  []string
-	withTmp  map[ast.Expr]string
-	withLive []ast.Expr
-	emitted  map[*obj]bool
-	taken    map[string]bool
-	enumName map[enumKey]string
-	fn       *obj
-	depth    int
-	frames   []*labFrame
-	labels   []string        // labels that the current block declares
-	jumps    map[string]bool // labels that the current block jumps to
-	ready    []*labFrame
-	frameAt  int
-	resName  map[*obj]string
-	problems []Error
+	c       *checker
+	opt     Options
+	b       *strings.Builder
+	ind     int
+	n       int
+	tn      int
+	part    runtime.Part
+	needMax bool
+	strs    map[int]bool
+	names   map[Type]string
+	// typeNames has the Pascal name of every type, in any routine.
+	typeNames map[string]bool
+	queue     []Type
+	aliases   []string
+	withTmp   map[ast.Expr]string
+	withLive  []ast.Expr
+	emitted   map[*obj]bool
+	taken     map[string]bool
+	enumName  map[enumKey]string
+	fn        *obj
+	depth     int
+	frames    []*labFrame
+	labels    []string        // labels that the current block declares
+	jumps     map[string]bool // labels that the current block jumps to
+	ready     []*labFrame
+	frameAt   int
+	resName   map[*obj]string
+	problems  []Error
 	// copyOf reports whether a conformant value parameter is copied.
 	// Missing entries are copied too.
 	copyOf map[*parm]bool
@@ -193,6 +196,8 @@ func (g *gen) file() string {
 func (g *gen) program(p *ast.Program) {
 	g.names = map[Type]string{}
 	g.emitted = map[*obj]bool{}
+	g.typeNames = map[string]bool{}
+	g.noteTypeNames(p.Types, p.Routines)
 	g.classify(p)
 	g.reserveRuntime()
 	if g.c.usedInput {
@@ -456,7 +461,7 @@ func (g *gen) declName(name string) string {
 	if g.top {
 		return g.hoist(name)
 	}
-	return g.goName(name)
+	return g.valName(name)
 }
 
 // hoist is the Go name of a program-level declaration. The name is chosen
@@ -468,7 +473,7 @@ func (g *gen) hoist(name string) string {
 	if n, ok := g.level[name]; ok {
 		return n
 	}
-	n := g.unique(g.goName(name))
+	n := g.unique(g.valName(name))
 	g.level[name] = n
 	return n
 }
@@ -490,7 +495,7 @@ func (g *gen) bindFiles(files []string) {
 			continue
 		}
 		g.use(runtime.PartText)
-		id := g.goName(name)
+		id := g.valName(name)
 		if n, ok := g.level[name]; ok {
 			id = n
 		}
@@ -525,7 +530,7 @@ func (g *gen) funcVar(r ast.Routine) {
 	parts := g.sigParts(o.params)
 	res := ""
 	if o.kind == kindFunc {
-		res = " " + g.resultGo(o.typ, o.params)
+		res = " " + g.goType(o.typ)
 	}
 	g.line("var %s func(%s)%s", g.fnName(o), strings.Join(parts, ", "), res)
 }
@@ -548,7 +553,7 @@ func (g *gen) funcBody(r ast.Routine) {
 		b = blk{labels: r.Labels, consts: r.Consts, types: r.Types, vars: r.Vars, routines: r.Routines, body: r.Body}
 	case *ast.Func:
 		result = o.typ
-		res = " " + g.resultGo(result, o.params)
+		res = " " + g.goType(result)
 		b = blk{labels: r.Labels, consts: r.Consts, types: r.Types, vars: r.Vars, routines: r.Routines, body: r.Body, result: result}
 	}
 	prevFn, prevDepth := g.fn, g.depth
@@ -561,7 +566,7 @@ func (g *gen) funcBody(r ast.Routine) {
 	}
 	g.ind++
 	if result != nil {
-		g.line("var %s %s", g.resultVar(o), g.resultGo(result, o.params))
+		g.line("var %s %s", g.resultVar(o), g.goType(result))
 	}
 	g.pushUses()
 	g.trackParams(o)
@@ -590,7 +595,7 @@ func (g *gen) fnName(o *obj) string {
 	if n, ok := g.fnGo[o]; ok {
 		return n
 	}
-	return g.goName(o.name)
+	return g.valName(o.name)
 }
 
 // trackParams records the routine's parameters and bound identifiers.
@@ -599,7 +604,7 @@ func (g *gen) trackParams(o *obj) {
 		return
 	}
 	for _, p := range o.params {
-		name := g.goName(p.name)
+		name := g.valName(p.name)
 		if g.copies(p) {
 			name = "_" + name
 		}
@@ -609,7 +614,7 @@ func (g *gen) trackParams(o *obj) {
 		}
 		g.track(ob, name)
 		for _, b := range p.bounds {
-			g.track(b, g.goName(b.name))
+			g.track(b, g.valName(b.name))
 		}
 	}
 }
@@ -633,7 +638,7 @@ func (g *gen) nameLiftedList(rs []ast.Routine) {
 				g.fnGo = map[*obj]string{}
 			}
 			if _, ok := g.fnGo[o]; !ok {
-				g.fnGo[o] = g.unique(g.goName(o.name))
+				g.fnGo[o] = g.unique(g.valName(o.name))
 			}
 		}
 		g.nameLiftedList(nestedRoutines(r))
@@ -1022,7 +1027,7 @@ func (g *gen) sigParts(ps []*parm) []string {
 	for i := 0; i < len(ps); {
 		p := ps[i]
 		if p.schema == nil {
-			name := g.goName(p.name)
+			name := g.valName(p.name)
 			switch p.kind {
 			case parmProc:
 				parts = append(parts, name+" "+g.funcType(p.params, nil))
@@ -1044,14 +1049,14 @@ func (g *gen) sigParts(ps []*parm) []string {
 		}
 		elem := g.goType(scalarOf(grp[0].typ))
 		for _, q := range grp {
-			name := g.goName(q.name)
+			name := g.valName(q.name)
 			if g.copies(q) {
 				name = "_" + name
 			}
 			parts = append(parts, name+" *"+elem)
 		}
 		for _, b := range grp[0].bounds {
-			parts = append(parts, g.goName(b.name)+" "+g.goType(b.typ))
+			parts = append(parts, g.valName(b.name)+" "+g.goType(b.typ))
 		}
 	}
 	return parts
@@ -1062,24 +1067,7 @@ func (g *gen) funcType(ps []*parm, result Type) string {
 	if result == nil {
 		return "func(" + strings.Join(parts, ", ") + ")"
 	}
-	return "func(" + strings.Join(parts, ", ") + ") " + g.resultGo(result, ps)
-}
-
-// resultGo is the Go type of a function result. A parameter can hide the
-// result type's name, as in function f(t: integer): t, so a clash uses the
-// type's representation instead of that name.
-func (g *gen) resultGo(result Type, ps []*parm) string {
-	name := g.goType(result)
-	for _, p := range ps {
-		if g.goName(p.name) != name {
-			continue
-		}
-		if _, ok := result.(*subrangeType); ok {
-			return g.basicGo(result)
-		}
-		return g.underlying(result)
-	}
-	return name
+	return "func(" + strings.Join(parts, ", ") + ") " + g.goType(result)
 }
 
 func (g *gen) prologue(ps []*parm) {
@@ -1090,10 +1078,10 @@ func (g *gen) prologue(ps []*parm) {
 		g.use(runtime.PartMem)
 		elem := g.goType(scalarOf(p.typ))
 		n := g.sizeExpr(p.bounds)
-		buf := "_buf" + g.goName(p.name)
-		nn := "_n" + g.goName(p.name)
-		src := "_" + g.goName(p.name)
-		dst := g.goName(p.name)
+		buf := "_buf" + g.valName(p.name)
+		nn := "_n" + g.valName(p.name)
+		src := "_" + g.valName(p.name)
+		dst := g.valName(p.name)
 		if g.fn != nil && g.fn.inner != nil {
 			g.noteUse(g.fn.inner.objs[p.name])
 		}
@@ -1582,7 +1570,7 @@ func (g *gen) forStmt(s *ast.For) {
 	if o != nil && o.typ != nil {
 		t = o.typ
 	}
-	name := g.goName(s.Name)
+	name := g.valName(s.Name)
 	if o != nil && o.block == g.prog && g.prog != nil {
 		name = g.hoist(o.name)
 	}
@@ -1788,7 +1776,7 @@ func (g *gen) addr(e ast.Expr) string {
 		op := g.op(e)
 		if op.obj != nil && op.obj.byRef && op.obj.withBase == nil && op.obj.schema == nil {
 			g.noteUse(op.obj)
-			return g.goName(n.Ident)
+			return g.valName(n.Ident)
 		}
 	}
 	return "&(" + g.lvalue(e) + ")"
@@ -2202,7 +2190,7 @@ func (g *gen) valueName(e *ast.Name) string {
 	op := g.op(e)
 	o := op.obj
 	if o == nil {
-		return g.goName(e.Ident)
+		return g.valName(e.Ident)
 	}
 	switch o.kind {
 	case kindConst:
@@ -2222,7 +2210,7 @@ func (g *gen) valueName(e *ast.Name) string {
 		if o.block == g.prog && g.prog != nil {
 			return g.hoist(o.name)
 		}
-		return g.goName(o.name)
+		return g.valName(o.name)
 	case kindVar:
 		return g.lvalue(e)
 	case kindFunc:
@@ -2237,7 +2225,7 @@ func (g *gen) valueName(e *ast.Name) string {
 		if o.kind == kindProc {
 			return g.fnName(o)
 		}
-		return g.goName(o.name)
+		return g.valName(o.name)
 	}
 }
 
@@ -2246,7 +2234,7 @@ func (g *gen) procArg(n *ast.Name) string {
 	if op.obj != nil && op.obj.predef == "" && (op.obj.kind == kindProc || op.obj.kind == kindFunc) {
 		return g.fnName(op.obj)
 	}
-	return g.goName(n.Ident)
+	return g.valName(n.Ident)
 }
 
 func (g *gen) binary(e *ast.Binary) string {
@@ -2494,7 +2482,7 @@ func (g *gen) bareName(e *ast.Name) (string, bool) {
 	if o == nil || o.withBase != nil || (o.byRef && o.schema == nil) {
 		return "", false
 	}
-	name := g.goName(e.Ident)
+	name := g.valName(e.Ident)
 	if o.kind == kindVar && o.block == g.prog && g.prog != nil {
 		name = g.hoist(o.name)
 	}
@@ -2504,7 +2492,7 @@ func (g *gen) bareName(e *ast.Name) (string, bool) {
 // boundGo is the Go name of a conformant bound, which is a parameter.
 func (g *gen) boundGo(b *obj) string {
 	g.noteUse(b)
-	return g.goName(b.name)
+	return g.valName(b.name)
 }
 
 func (g *gen) lvalue(e ast.Expr) string {
@@ -2518,7 +2506,7 @@ func (g *gen) lvalue(e ast.Expr) string {
 			return tmp + "." + g.goName(op.obj.field)
 		}
 		g.noteUse(op.obj)
-		name := g.goName(e.Ident)
+		name := g.valName(e.Ident)
 		if op.obj != nil && op.obj.kind == kindVar && op.obj.withBase == nil && op.obj.block == g.prog && g.prog != nil {
 			name = g.hoist(op.obj.name)
 		}
@@ -2567,7 +2555,7 @@ func (g *gen) viewOf(e ast.Expr) arrView {
 		op := g.op(e)
 		if op.obj != nil && op.obj.schema != nil {
 			g.noteUse(op.obj)
-			return arrView{place: g.goName(e.Ident), typ: op.obj.typ, conf: op.obj.schema, bnds: op.obj.bounds}
+			return arrView{place: g.valName(e.Ident), typ: op.obj.typ, conf: op.obj.schema, bnds: op.obj.bounds}
 		}
 		return arrView{place: g.lvalue(e), typ: op.typ}
 	default:
@@ -2807,7 +2795,11 @@ func (g *gen) bindTypes(defs []*ast.TypeDef) {
 	}
 	for _, d := range defs {
 		t := g.typ(d.Type)
-		name := g.unique(g.goName(d.Name))
+		name := g.goName(d.Name)
+		if madeName(d.Name) {
+			name += "_t"
+		}
+		name = g.unique(name)
 		if n, ok := stringLen(t); ok {
 			g.strs[n] = true
 			g.aliases = append(g.aliases, fmt.Sprintf("%s = str%d", name, n))
@@ -3034,6 +3026,40 @@ func (g *gen) noteEnum(e *enumType) {
 	}
 	g.names[e] = g.unique("_enum")
 	g.queue = append(g.queue, e)
+}
+
+// valName is the Go name of a variable, constant, parameter or routine. In
+// Pascal it can hide a type that the Go code still names, as in new(p), so
+// it never has the name of a type. No Pascal name has an underscore, and the
+// other names made here end in one, so the result is not in use.
+func (g *gen) valName(s string) string {
+	if g.typeNames[s] || madeName(s) {
+		return s + "_v"
+	}
+	return g.goName(s)
+}
+
+// madeName reports a name that the Go code itself declares.
+func madeName(s string) bool {
+	return s == "maxint" || stringType.MatchString(s)
+}
+
+// stringType is the name of a Go type for the strings of one length.
+var stringType = regexp.MustCompile(`^str[0-9]+$`)
+
+// noteTypeNames collects the name of every type in the program.
+func (g *gen) noteTypeNames(defs []*ast.TypeDef, rs []ast.Routine) {
+	for _, d := range defs {
+		g.typeNames[d.Name] = true
+	}
+	for _, r := range rs {
+		switch r := r.(type) {
+		case *ast.Proc:
+			g.noteTypeNames(r.Types, r.Routines)
+		case *ast.Func:
+			g.noteTypeNames(r.Types, r.Routines)
+		}
+	}
 }
 
 func (g *gen) goName(s string) string {

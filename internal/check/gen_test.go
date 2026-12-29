@@ -415,6 +415,50 @@ func TestConstantSet(t *testing.T) {
 	}
 }
 
+// A name can hide a type in Pascal while the Go code still needs that type.
+func TestNamesHideTypes(t *testing.T) {
+	src := `program p(output);
+type node = record node: integer end;
+  link = ^node;
+  digits = set of 0..9;
+  color = (red, green, blue);
+  word = packed array [1..5] of char;
+var g: link; s: digits; c: color; w: word; str3: integer;
+procedure byvar; var node, link: integer;
+begin node := 1; link := 2; new(g); g^.node := node + link; write(g^.node:2) end;
+procedure byparam(color: integer; var digits: integer);
+begin c := succ(red); s := [color, digits]; digits := 7; write(ord(c):2, color in s) end;
+procedure byconst; const digits = 4;
+begin s := [digits]; write(digits in s) end;
+procedure byroutine;
+  function node: integer; begin node := 5 end;
+begin new(g); g^.node := node; write(g^.node:2) end;
+procedure bystring; var str5, word: integer;
+begin str5 := 5; word := 1; w := 'hello'; write(' ', w, str5 + word:2) end;
+procedure inner; type str5 = integer; low = 1..3;
+  var x: str5; y: low;
+  procedure q; var low: integer; begin low := 2; y := low end;
+begin x := 4; q; write(x + y:2) end;
+function result(integer: color): color; begin result := integer end;
+function bound(color: packed array [node..link: integer] of char): integer;
+begin c := blue; new(g); bound := link - node + ord(c) end;
+begin
+  str3 := 8;
+  byvar; byparam(3, str3); byconst; byroutine; bystring; inner;
+  writeln(ord(result(blue)):2, bound('abc'):2, str3:2)
+end.
+`
+	want := " 3 1 TRUE TRUE 5 hello 6 6 2 4 7\n"
+	if got := runGenerated(t, src); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	src = "program p(output); type n = 0..maxint; var g: n;\n" +
+		"procedure q; var maxint: integer; begin maxint := 5; g := maxint + 1; writeln(g:1) end; begin q end.\n"
+	if got, err := runOutput(t, src, &Options{Range: true}); err != nil || got != "6\n" {
+		t.Fatalf("got %q: %v", got, err)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
