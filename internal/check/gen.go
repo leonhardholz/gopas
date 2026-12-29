@@ -1354,9 +1354,6 @@ func segments(body []ast.Stmt) []seg {
 	if started {
 		out = append(out, cur)
 	}
-	if len(out) > 1 && out[0].id == 0 && len(out[0].stmts) == 0 {
-		out = out[1:]
-	}
 	return out
 }
 

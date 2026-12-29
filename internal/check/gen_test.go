@@ -914,6 +914,17 @@ end.
 	}
 }
 
+// An empty statement with the label 0 can be the target of a goto.
+func TestLabelZero(t *testing.T) {
+	src := `program p(output); label 0, 1; var i: integer;
+procedure q; begin i := i + 1; if i < 3 then goto 0 end;
+begin 0: ; 1: write(i:1, ' '); q; writeln('done') end.
+`
+	if got := runLimited(t, src); got != "0 1 2 done\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
