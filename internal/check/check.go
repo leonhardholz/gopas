@@ -161,8 +161,8 @@ type checker struct {
 	raw        map[ast.Expr]operand
 	typeOf     map[ast.Type]Type
 	callOf     map[any]*obj
-	sigOf      map[ast.Routine]*obj
-	bodyOf     map[ast.Routine]bool
+	sigOf      map[*ast.Routine]*obj
+	bodyOf     map[*ast.Routine]bool
 	forOf      map[*ast.For]*obj
 	inSet      ast.Expr // the right operand of in, whose members have no limit
 	// records are the record types currently being defined, innermost last.
@@ -185,8 +185,8 @@ func newChecker() *checker {
 		raw:     map[ast.Expr]operand{},
 		typeOf:  map[ast.Type]Type{},
 		callOf:  map[any]*obj{},
-		sigOf:   map[ast.Routine]*obj{},
-		bodyOf:  map[ast.Routine]bool{},
+		sigOf:   map[*ast.Routine]*obj{},
+		bodyOf:  map[*ast.Routine]bool{},
 		forOf:   map[*ast.For]*obj{},
 	}
 }
@@ -219,7 +219,7 @@ func (c *checker) run(p *ast.Program) {
 			c.insert(&obj{name: name, kind: kindVar, typ: textFile, fromVar: false, block: c.scope})
 		}
 	}
-	c.block(p.Labels, p.LabelAt, p.Consts, p.Types, p.Vars, p.Routines, p.Body)
+	c.block(&p.Block)
 	if p.MissingEnd != nil {
 		c.at(p.MissingEnd, func() { c.errorf(ErrSyntax, "'end'") })
 	}
@@ -341,15 +341,15 @@ func (c *checker) hold(name string) {
 	c.scope.pending[name] = true
 }
 
-func (c *checker) holdBlock(consts []*ast.ConstDef, types []*ast.TypeDef, vars []*ast.Decl, routines []ast.Routine) {
-	for _, d := range consts {
+func (c *checker) holdBlock(b *ast.Block) {
+	for _, d := range b.Consts {
 		c.hold(d.Name)
 	}
-	for _, d := range types {
+	for _, d := range b.Types {
 		c.hold(d.Name)
 		holdEnums(d.Type, c.hold)
 	}
-	for _, d := range vars {
+	for _, d := range b.Vars {
 		for _, name := range d.Names {
 			c.hold(name)
 		}
@@ -357,13 +357,8 @@ func (c *checker) holdBlock(consts []*ast.ConstDef, types []*ast.TypeDef, vars [
 		// Its constants belong to the whole block, including text above.
 		holdEnums(d.Type, c.hold)
 	}
-	for _, r := range routines {
-		switch r := r.(type) {
-		case *ast.Proc:
-			c.hold(r.Name)
-		case *ast.Func:
-			c.hold(r.Name)
-		}
+	for _, r := range b.Routines {
+		c.hold(r.Name)
 	}
 }
 
@@ -403,11 +398,11 @@ func holdFields(list *ast.FieldList, hold func(string)) {
 	}
 }
 
-func (c *checker) block(labels []string, labelAt []*ast.Name, consts []*ast.ConstDef, types []*ast.TypeDef, vars []*ast.Decl, routines []ast.Routine, body []ast.Stmt) {
-	for i, lab := range labels {
+func (c *checker) block(b *ast.Block) {
+	for i, lab := range b.Labels {
 		var at any
-		if i < len(labelAt) {
-			at = labelAt[i]
+		if i < len(b.LabelAt) {
+			at = b.LabelAt[i]
 		}
 		c.at(at, func() {
 			if c.scope.block.declared[lab] {
@@ -421,8 +416,8 @@ func (c *checker) block(labels []string, labelAt []*ast.Name, consts []*ast.Cons
 			c.scope.block.labelAt[lab] = at
 		})
 	}
-	c.holdBlock(consts, types, vars, routines)
-	for _, d := range consts {
+	c.holdBlock(b)
+	for _, d := range b.Consts {
 		c.at(d, func() {
 			v := c.constant(d.Value)
 			if v == nil {
@@ -434,10 +429,10 @@ func (c *checker) block(labels []string, labelAt []*ast.Name, consts []*ast.Cons
 	prevWaiting, prevSection := c.waiting, c.section
 	c.waiting = map[string][]*pointerType{}
 	c.section = map[string]bool{}
-	for _, d := range types {
+	for _, d := range b.Types {
 		c.section[d.Name] = true
 	}
-	for _, d := range types {
+	for _, d := range b.Types {
 		c.at(d, func() {
 			o := &obj{name: d.Name, kind: kindType, open: true}
 			if !c.insert(o) {
@@ -464,7 +459,7 @@ func (c *checker) block(labels []string, labelAt []*ast.Name, consts []*ast.Cons
 		}
 	})
 	c.waiting, c.section = prevWaiting, prevSection
-	for _, d := range vars {
+	for _, d := range b.Vars {
 		c.at(d, func() {
 			t := c.denote(d.Type)
 			for _, name := range d.Names {
@@ -472,14 +467,14 @@ func (c *checker) block(labels []string, labelAt []*ast.Name, consts []*ast.Cons
 			}
 		})
 	}
-	fors := c.collectFors(body)
+	fors := c.collectFors(b.Body)
 	prev := c.controls
 	c.controls = append(append([]*obj{}, prev...), fors...)
-	for _, r := range routines {
+	for _, r := range b.Routines {
 		c.routine(r)
 	}
 	c.controls = prev
-	c.stmts(body)
+	c.stmts(b.Body)
 	c.inOrder(func() {
 		for name, ok := range c.scope.block.declared {
 			if ok && c.scope.block.sites[name] == nil {
@@ -517,58 +512,36 @@ func (c *checker) inOrder(fn func()) {
 	})
 }
 
-func (c *checker) routine(r ast.Routine) {
-	switch r := r.(type) {
-	case *ast.Proc:
-		c.proc(r)
-	case *ast.Func:
-		c.fun(r)
+func (c *checker) routine(r *ast.Routine) {
+	defer c.locate(r)()
+	kind := kindProc
+	if r.Func {
+		kind = kindFunc
 	}
-}
-
-func (c *checker) proc(p *ast.Proc) {
-	defer c.locate(p)()
-	body := func(o *obj) {
-		c.routineBody(o, p.Labels, p.LabelAt, p.Consts, p.Types, p.Vars, p.Routines, p.Body)
-	}
-	if !p.Forward && len(p.Params) == 0 && c.resume(p, p.Name, kindProc, body) {
+	// The block of a routine that was declared forward has no parameters.
+	if !r.Forward && r.Result == "" && len(r.Params) == 0 && c.resume(r, kind) {
 		return
 	}
-	params := c.signature(p.Params)
-	c.declare(p, &obj{name: p.Name, kind: kindProc, params: params, forward: p.Forward, done: !p.Forward, at: p}, body)
-}
-
-func (c *checker) fun(f *ast.Func) {
-	defer c.locate(f)()
-	body := func(o *obj) {
-		c.fns = append(c.fns, o)
-		c.routineBody(o, f.Labels, f.LabelAt, f.Consts, f.Types, f.Vars, f.Routines, f.Body)
-		c.fns = c.fns[:len(c.fns)-1]
-		if !o.assigned {
-			c.errorf(ErrFuncResult, o.name)
+	var result Type
+	if r.Func {
+		result = invalid
+		if r.Result != "" {
+			result = c.typeName(r.Result)
+			if !isInvalid(result) && !simpleOrPointer(result) {
+				c.errorf(ErrResultType, r.Name)
+			}
+		} else if len(r.Params) == 0 {
+			c.errorf(ErrNoResult, r.Name)
 		}
 	}
-	if !f.Forward && f.Result == "" && len(f.Params) == 0 {
-		if c.resume(f, f.Name, kindFunc, body) {
-			return
-		}
-		c.errorf(ErrNoResult, f.Name)
-	}
-	var result Type = invalid
-	if f.Result != "" {
-		result = c.typeName(f.Result)
-		if !isInvalid(result) && !simpleOrPointer(result) {
-			c.errorf(ErrResultType, f.Name)
-		}
-	}
-	params := c.signature(f.Params)
-	c.declare(f, &obj{name: f.Name, kind: kindFunc, typ: result, params: params, forward: f.Forward, done: !f.Forward, at: f}, body)
+	params := c.signature(r.Params)
+	c.declare(r, &obj{name: r.Name, kind: kind, typ: result, params: params, forward: r.Forward, done: !r.Forward, at: r})
 }
 
 // resume checks the block r of a routine that was declared forward. It
 // reports false when there is no such routine.
-func (c *checker) resume(r ast.Routine, name string, kind objKind, body func(*obj)) bool {
-	o := c.scope.objs[name]
+func (c *checker) resume(r *ast.Routine, kind objKind) bool {
+	o := c.scope.objs[r.Name]
 	if o == nil || o.kind != kind || !o.forward || o.done {
 		return false
 	}
@@ -576,20 +549,20 @@ func (c *checker) resume(r ast.Routine, name string, kind objKind, body func(*ob
 	o.forward = false
 	c.sigOf[r] = o
 	c.bodyOf[r] = true
-	body(o)
+	c.routineBody(o, r)
 	return true
 }
 
 // declare enters the routine o of the declaration r, and checks its block
 // unless that follows later.
-func (c *checker) declare(r ast.Routine, o *obj, body func(*obj)) {
+func (c *checker) declare(r *ast.Routine, o *obj) {
 	if !c.insert(o) {
 		return
 	}
 	c.sigOf[r] = o
 	c.bodyOf[r] = !o.forward
 	if !o.forward {
-		body(o)
+		c.routineBody(o, r)
 	}
 }
 
@@ -602,16 +575,25 @@ func simpleOrPointer(t Type) bool {
 	}
 }
 
-func (c *checker) routineBody(o *obj, labels []string, labelAt []*ast.Name, consts []*ast.ConstDef, types []*ast.TypeDef, vars []*ast.Decl, routines []ast.Routine, body []ast.Stmt) {
+func (c *checker) routineBody(o *obj, r *ast.Routine) {
+	if r.Func {
+		c.fns = append(c.fns, o)
+	}
 	prev := c.seq
 	c.pushBlock()
 	o.inner = c.scope
 	for _, p := range o.params {
 		c.bindParm(p)
 	}
-	c.block(labels, labelAt, consts, types, vars, routines, body)
+	c.block(&r.Block)
 	c.pop()
 	c.seq = prev
+	if r.Func {
+		c.fns = c.fns[:len(c.fns)-1]
+		if !o.assigned {
+			c.errorf(ErrFuncResult, o.name)
+		}
+	}
 }
 
 func (c *checker) bindParm(p *parm) {

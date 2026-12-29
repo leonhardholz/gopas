@@ -6,7 +6,7 @@ import "github.com/leonhardholz/gopas/internal/ast"
 // copied. Such a parameter is a pointer to the first element, so without a
 // copy it changes together with the actual parameter. The copy is left out
 // only when r is confined, because then nothing can change the actual.
-func (g *gen) noteConfCopy(r ast.Routine) {
+func (g *gen) noteConfCopy(r *ast.Routine) {
 	o := g.c.sigOf[r]
 	if o == nil || !g.c.bodyOf[r] {
 		return
@@ -64,22 +64,13 @@ func (w confine) routine(o *obj) bool {
 	return w.body(r)
 }
 
-func (w confine) body(r ast.Routine) bool {
-	var stmts []ast.Stmt
-	switch r := r.(type) {
-	case *ast.Proc:
-		stmts = r.Body
-	case *ast.Func:
-		stmts = r.Body
-	default:
-		return false
-	}
-	for _, n := range nestedRoutines(r) {
+func (w confine) body(r *ast.Routine) bool {
+	for _, n := range r.Routines {
 		if w.g.c.bodyOf[n] && !w.body(n) {
 			return false
 		}
 	}
-	return w.stmts(stmts)
+	return w.stmts(r.Body)
 }
 
 func (w confine) stmts(list []ast.Stmt) bool {

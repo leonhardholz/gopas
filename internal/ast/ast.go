@@ -6,57 +6,37 @@ package ast
 // parameter list. Body is the sequence of commands. Empty statements,
 // including one introduced by a trailing semicolon, are omitted.
 type Program struct {
-	Name       string
-	Files      []string
-	FileAt     []*Name // source position of each name in Files
-	Labels     []string
-	LabelAt    []*Name // source position of each label in Labels
-	Consts     []*ConstDef
-	Types      []*TypeDef
-	Vars       []*Decl
-	Routines   []Routine
-	Body       []Stmt
+	Name   string
+	Files  []string
+	FileAt []*Name // source position of each name in Files
+	Block
 	MissingEnd Stmt // begin, when the final end was omitted
 }
 
-// Routine is a procedure or a function.
-type Routine interface{ isRoutine() }
-
-// Proc is a procedure. Its body is a block. Forward is a forward declaration:
-// the block is supplied by a later declaration of the same name.
-type Proc struct {
-	Name     string
-	Params   []Formal
+// Block is the declarations and the statements of a program or a routine.
+type Block struct {
 	Labels   []string
 	LabelAt  []*Name // source position of each label in Labels
 	Consts   []*ConstDef
 	Types    []*TypeDef
 	Vars     []*Decl
-	Routines []Routine
+	Routines []*Routine
 	Body     []Stmt
-	Forward  bool
 }
 
-func (*Proc) isRoutine() {}
-
-// Func is a function. Result is the type identifier of its result; it is empty
-// on the completing declaration of a forward function. The result is assigned
-// to the function name in the body. Forward is a forward declaration.
-type Func struct {
-	Name     string
-	Params   []Formal
-	Result   string
-	Labels   []string
-	LabelAt  []*Name // source position of each label in Labels
-	Consts   []*ConstDef
-	Types    []*TypeDef
-	Vars     []*Decl
-	Routines []Routine
-	Body     []Stmt
-	Forward  bool
+// Routine is a procedure or a function. Result is the type identifier of the
+// result of a function; it is empty on the completing declaration of a forward
+// function. The result is assigned to the function name in the body. Forward
+// is a forward declaration: the block is supplied by a later declaration of
+// the same name.
+type Routine struct {
+	Name    string
+	Func    bool
+	Params  []Formal
+	Result  string
+	Forward bool
+	Block
 }
-
-func (*Func) isRoutine() {}
 
 // Formal is one formal parameter section: a value or var section, a
 // conformant-array section, or a procedure or function heading.

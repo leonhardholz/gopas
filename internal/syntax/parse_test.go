@@ -208,27 +208,31 @@ func TestSemicolonBeforeElse(t *testing.T) {
 func TestProcedures(t *testing.T) {
 	n := &ast.Name{Ident: "n"}
 	prog := parseFile(t, "../../testdata/ok/procs.pas")
-	want := []ast.Routine{
-		&ast.Proc{
+	want := []*ast.Routine{
+		&ast.Routine{
 			Name: "reset",
-			Body: []ast.Stmt{&ast.Assign{Left: &ast.Name{Ident: "n"}, Value: &ast.Int{Text: "0"}}},
+			Block: ast.Block{
+				Body: []ast.Stmt{&ast.Assign{Left: &ast.Name{Ident: "n"}, Value: &ast.Int{Text: "0"}}},
+			},
 		},
-		&ast.Proc{
+		&ast.Routine{
 			Name: "add",
 			Params: []ast.Formal{
 				&ast.Param{Names: []string{"x"}, Type: "integer"},
 				&ast.Param{Names: []string{"y"}, ByRef: true, Type: "integer"},
 			},
-			Vars: []*ast.Decl{{Names: []string{"t"}, Type: typeName("integer")}},
-			Routines: []ast.Routine{&ast.Proc{
-				Name:   "touch",
-				Params: []ast.Formal{&ast.Param{Names: []string{"z"}, ByRef: true, Type: "integer"}},
-				Body:   []ast.Stmt{&ast.Assign{Left: &ast.Name{Ident: "z"}, Value: &ast.Int{Text: "1"}}},
-			}},
-			Body: []ast.Stmt{
-				&ast.Call{Name: "touch", Args: []ast.Expr{&ast.Name{Ident: "y"}}},
-				&ast.Assign{Left: &ast.Name{Ident: "t"}, Value: &ast.Name{Ident: "x"}},
-			},
+			Block: ast.Block{Vars: []*ast.Decl{{Names: []string{"t"}, Type: typeName("integer")}},
+				Routines: []*ast.Routine{&ast.Routine{
+					Name:   "touch",
+					Params: []ast.Formal{&ast.Param{Names: []string{"z"}, ByRef: true, Type: "integer"}},
+					Block: ast.Block{
+						Body: []ast.Stmt{&ast.Assign{Left: &ast.Name{Ident: "z"}, Value: &ast.Int{Text: "1"}}},
+					},
+				}},
+				Body: []ast.Stmt{
+					&ast.Call{Name: "touch", Args: []ast.Expr{&ast.Name{Ident: "y"}}},
+					&ast.Assign{Left: &ast.Name{Ident: "t"}, Value: &ast.Name{Ident: "x"}},
+				}},
 		},
 	}
 	if !reflect.DeepEqual(prog.Routines, want) {
@@ -246,17 +250,21 @@ func TestProcedures(t *testing.T) {
 
 func TestFunctions(t *testing.T) {
 	prog := parseFile(t, "../../testdata/ok/funcs.pas")
-	want := []ast.Routine{
-		&ast.Func{
+	want := []*ast.Routine{
+		&ast.Routine{Func: true,
 			Name:   "next",
 			Params: []ast.Formal{&ast.Param{Names: []string{"x"}, Type: "integer"}},
 			Result: "integer",
-			Body:   []ast.Stmt{&ast.Assign{Left: &ast.Name{Ident: "next"}, Value: &ast.Name{Ident: "x"}}},
+			Block: ast.Block{
+				Body: []ast.Stmt{&ast.Assign{Left: &ast.Name{Ident: "next"}, Value: &ast.Name{Ident: "x"}}},
+			},
 		},
-		&ast.Func{
+		&ast.Routine{Func: true,
 			Name:   "current",
 			Result: "integer",
-			Body:   []ast.Stmt{&ast.Assign{Left: &ast.Name{Ident: "current"}, Value: &ast.Name{Ident: "n"}}},
+			Block: ast.Block{
+				Body: []ast.Stmt{&ast.Assign{Left: &ast.Name{Ident: "current"}, Value: &ast.Name{Ident: "n"}}},
+			},
 		},
 	}
 	if !reflect.DeepEqual(prog.Routines, want) {
@@ -305,8 +313,8 @@ func TestTypeDefinitions(t *testing.T) {
 	if len(prog.Routines) != 1 {
 		t.Fatalf("routines: %#v", prog.Routines)
 	}
-	paint, ok := prog.Routines[0].(*ast.Proc)
-	if !ok || paint.Name != "paint" {
+	paint := prog.Routines[0]
+	if paint.Func || paint.Name != "paint" {
 		t.Fatalf("routines: %#v", prog.Routines)
 	}
 	wantLocal := []*ast.TypeDef{{Name: "shade", Type: typeName("color")}}
@@ -636,17 +644,17 @@ func TestForward(t *testing.T) {
 	x := &ast.Param{Names: []string{"x"}, Type: "integer"}
 	n := &ast.Param{Names: []string{"n"}, Type: "integer"}
 	prog := parseFile(t, "../../testdata/ok/forward.pas")
-	want := []ast.Routine{
-		&ast.Proc{Name: "p", Params: []ast.Formal{x}, Forward: true},
-		&ast.Func{Name: "f", Params: []ast.Formal{x}, Result: "integer", Forward: true},
-		&ast.Proc{Name: "apply", Params: []ast.Formal{
+	want := []*ast.Routine{
+		&ast.Routine{Name: "p", Params: []ast.Formal{x}, Forward: true},
+		&ast.Routine{Func: true, Name: "f", Params: []ast.Formal{x}, Result: "integer", Forward: true},
+		&ast.Routine{Name: "apply", Params: []ast.Formal{
 			&ast.ProcParam{Name: "q", Params: []ast.Formal{n}},
 			&ast.FuncParam{Name: "g", Params: []ast.Formal{n}, Result: "integer"},
 		}},
-		&ast.Proc{Name: "p"},
-		&ast.Func{Name: "f", Body: []ast.Stmt{
+		&ast.Routine{Name: "p"},
+		&ast.Routine{Func: true, Name: "f", Block: ast.Block{Body: []ast.Stmt{
 			&ast.Assign{Left: &ast.Name{Ident: "f"}, Value: &ast.Name{Ident: "x"}},
-		}},
+		}}},
 	}
 	if !reflect.DeepEqual(prog.Routines, want) {
 		t.Fatalf("routines: %#v", prog.Routines)
@@ -769,7 +777,7 @@ end.
 
 func TestConformantArray(t *testing.T) {
 	prog := parseSource(t, "program p;\nprocedure q(var a, b: array [i..j: integer; k..l: color] of packed array [u..v: integer] of char);\nbegin end;\nbegin end.")
-	got := prog.Routines[0].(*ast.Proc).Params[0].(*ast.ConfParam)
+	got := prog.Routines[0].Params[0].(*ast.ConfParam)
 	want := &ast.ConfParam{
 		Names: []string{"a", "b"},
 		ByRef: true,

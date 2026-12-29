@@ -103,7 +103,7 @@ type gen struct {
 	// Missing entries are copied too.
 	copyOf map[*parm]bool
 	// bodies is the declaration of a routine that has its body.
-	bodies map[*obj]ast.Routine
+	bodies map[*obj]*ast.Routine
 	// closure is a routine that must be a function variable, because it
 	// uses an enclosing activation. Every other routine is a Go function.
 	closure map[*obj]bool
@@ -247,7 +247,7 @@ func (g *gen) program(p *ast.Program) {
 		g.track(o, name)
 	}
 	g.bindFiles(p.Files)
-	g.finish(blk{labels: p.Labels, routines: p.Routines, body: p.Body})
+	g.finish(&p.Block, nil)
 	g.ind--
 	g.line("}")
 	if g.part&(runtime.PartText|runtime.PartFile) != 0 {
@@ -259,72 +259,53 @@ func (g *gen) program(p *ast.Program) {
 	}
 }
 
-type blk struct {
-	labels   []string
-	consts   []*ast.ConstDef
-	types    []*ast.TypeDef
-	vars     []*ast.Decl
-	routines []ast.Routine
-	body     []ast.Stmt
-	result   Type
-	files    []string
-}
-
-func (g *gen) block(b blk) {
-	g.emitConsts(b.consts)
-	g.bindTypes(b.types)
-	for _, d := range b.vars {
+func (g *gen) block(b *ast.Block, result Type) {
+	g.emitConsts(b.Consts)
+	g.bindTypes(b.Types)
+	for _, d := range b.Vars {
 		g.goType(g.typ(d.Type))
 	}
-	g.emitVars(b.vars)
-	g.bindFiles(b.files)
-	g.finish(b)
+	g.emitVars(b.Vars)
+	g.finish(b, result)
 }
 
-func (g *gen) finish(b blk) {
-	frames := g.collectFrames(b.body)
-	if len(frames) > 0 && labeled(b.body) {
+// finish writes the routines and the statements of b. result is the type of
+// the function that b belongs to, or nil.
+func (g *gen) finish(b *ast.Block, result Type) {
+	frames := g.collectFrames(b.Body)
+	if len(frames) > 0 && labeled(b.Body) {
 		// Only labels of the block's own statement list can be reached
 		// from a nested routine, and that list has the first frame.
 		f := frames[0]
-		f.far = jumpsInto(b.routines, b.labels)
+		f.far = jumpsInto(b.Routines, b.Labels)
 		if f.far {
 			g.line("var %s int = %d", f.pc, f.first)
 		}
 	}
 	g.frames = append(g.frames, frames...)
 	savedLabels, savedJumps := g.labels, g.jumps
-	g.labels, g.jumps = b.labels, map[string]bool{}
-	eachGoto(b.body, func(l string) { g.jumps[l] = true })
+	g.labels, g.jumps = b.Labels, map[string]bool{}
+	eachGoto(b.Body, func(l string) { g.jumps[l] = true })
 	savedReady, savedAt := g.ready, g.frameAt
 	g.ready, g.frameAt = frames, 0
-	g.emitRoutines(b.routines)
-	g.statements(b.body)
+	g.emitRoutines(b.Routines)
+	g.statements(b.Body)
 	g.discardUses()
 	g.frames = g.frames[:len(g.frames)-len(frames)]
 	g.ready, g.frameAt = savedReady, savedAt
 	g.labels, g.jumps = savedLabels, savedJumps
-	if b.result != nil {
+	if result != nil {
 		g.line("return %s", g.resultVar(g.fn))
 	}
 }
 
 // jumpsInto reports that a routine, or one nested in it, has a goto to one of
 // labels. A routine that declares the same label hides it.
-func jumpsInto(routines []ast.Routine, labels []string) bool {
+func jumpsInto(routines []*ast.Routine, labels []string) bool {
 	for _, r := range routines {
-		var own []string
-		var nested []ast.Routine
-		var body []ast.Stmt
-		switch r := r.(type) {
-		case *ast.Proc:
-			own, nested, body = r.Labels, r.Routines, r.Body
-		case *ast.Func:
-			own, nested, body = r.Labels, r.Routines, r.Body
-		}
 		var visible []string
 		for _, l := range labels {
-			if !hasLabel(own, l) {
+			if !hasLabel(r.Labels, l) {
 				visible = append(visible, l)
 			}
 		}
@@ -332,8 +313,8 @@ func jumpsInto(routines []ast.Routine, labels []string) bool {
 			continue
 		}
 		found := false
-		eachGoto(body, func(l string) { found = found || hasLabel(visible, l) })
-		if found || jumpsInto(nested, visible) {
+		eachGoto(r.Body, func(l string) { found = found || hasLabel(visible, l) })
+		if found || jumpsInto(r.Routines, visible) {
 			return true
 		}
 	}
@@ -561,8 +542,8 @@ func (g *gen) bindFiles(files []string) {
 
 // emitRoutines writes the routines that close over this activation.
 // Routines that do not are package-level functions, emitted by emitLifted.
-func (g *gen) emitRoutines(rs []ast.Routine) {
-	var closed []ast.Routine
+func (g *gen) emitRoutines(rs []*ast.Routine) {
+	var closed []*ast.Routine
 	for _, r := range rs {
 		if g.closed(g.c.sigOf[r]) {
 			closed = append(closed, r)
@@ -576,7 +557,7 @@ func (g *gen) emitRoutines(rs []ast.Routine) {
 	}
 }
 
-func (g *gen) funcVar(r ast.Routine) {
+func (g *gen) funcVar(r *ast.Routine) {
 	o := g.c.sigOf[r]
 	if o == nil || g.emitted[o] {
 		return
@@ -591,7 +572,7 @@ func (g *gen) funcVar(r ast.Routine) {
 	g.line("var %s func(%s)%s", g.fnName(o), strings.Join(parts, ", "), res)
 }
 
-func (g *gen) funcBody(r ast.Routine) {
+func (g *gen) funcBody(r *ast.Routine) {
 	if !g.c.bodyOf[r] {
 		return
 	}
@@ -603,14 +584,9 @@ func (g *gen) funcBody(r ast.Routine) {
 	parts := g.sigParts(o.params)
 	res := ""
 	var result Type
-	b := blk{}
-	switch r := r.(type) {
-	case *ast.Proc:
-		b = blk{labels: r.Labels, consts: r.Consts, types: r.Types, vars: r.Vars, routines: r.Routines, body: r.Body}
-	case *ast.Func:
+	if r.Func {
 		result = o.typ
 		res = " " + g.goType(result)
-		b = blk{labels: r.Labels, consts: r.Consts, types: r.Types, vars: r.Vars, routines: r.Routines, body: r.Body, result: result}
 	}
 	prevFn, prevDepth := g.fn, g.depth
 	g.fn = o
@@ -627,7 +603,7 @@ func (g *gen) funcBody(r ast.Routine) {
 	g.pushUses()
 	g.trackParams(o)
 	g.prologue(o.params)
-	g.block(b)
+	g.block(&r.Block, result)
 	g.ind--
 	g.line("}")
 	g.fn, g.depth = prevFn, prevDepth
@@ -682,11 +658,7 @@ func (g *gen) reserve(name string) {
 	g.taken[g.goName(name)] = true
 }
 
-func (g *gen) nameLifted(rs []ast.Routine) {
-	g.nameLiftedList(rs)
-}
-
-func (g *gen) nameLiftedList(rs []ast.Routine) {
+func (g *gen) nameLifted(rs []*ast.Routine) {
 	for _, r := range rs {
 		o := g.c.sigOf[r]
 		if o != nil && g.c.bodyOf[r] && !g.closed(o) {
@@ -697,17 +669,17 @@ func (g *gen) nameLiftedList(rs []ast.Routine) {
 				g.fnGo[o] = g.unique(g.valName(o.name))
 			}
 		}
-		g.nameLiftedList(nestedRoutines(r))
+		g.nameLifted(r.Routines)
 	}
 }
 
-func (g *gen) emitLifted(rs []ast.Routine) {
+func (g *gen) emitLifted(rs []*ast.Routine) {
 	for _, r := range rs {
 		o := g.c.sigOf[r]
 		if o != nil && g.c.bodyOf[r] && !g.closed(o) {
 			g.funcBody(r)
 		}
-		g.emitLifted(nestedRoutines(r))
+		g.emitLifted(r.Routines)
 	}
 }
 
@@ -718,28 +690,6 @@ type routInfo struct {
 	refs   []*obj
 }
 
-func nestedRoutines(r ast.Routine) []ast.Routine {
-	switch r := r.(type) {
-	case *ast.Proc:
-		return r.Routines
-	case *ast.Func:
-		return r.Routines
-	default:
-		return nil
-	}
-}
-
-func routineLabels(r ast.Routine) []string {
-	switch r := r.(type) {
-	case *ast.Proc:
-		return r.Labels
-	case *ast.Func:
-		return r.Labels
-	default:
-		return nil
-	}
-}
-
 // classify marks routines that use an enclosing activation.
 // A routine that only uses program variables can be a Go function,
 // which the compiler can inline. A nested routine that reads its
@@ -747,7 +697,7 @@ func routineLabels(r ast.Routine) []string {
 func (g *gen) classify(p *ast.Program) {
 	g.closure = map[*obj]bool{}
 	g.shared = map[*obj]bool{}
-	g.bodies = map[*obj]ast.Routine{}
+	g.bodies = map[*obj]*ast.Routine{}
 	for _, r := range p.Routines {
 		if o := g.c.sigOf[r]; o != nil && o.block != nil {
 			g.prog = o.block
@@ -764,17 +714,17 @@ func (g *gen) classify(p *ast.Program) {
 		}
 	}
 	var infos []*routInfo
-	var walk func(ast.Routine, *routInfo)
-	walk = func(r ast.Routine, parent *routInfo) {
+	var walk func(*ast.Routine, *routInfo)
+	walk = func(r *ast.Routine, parent *routInfo) {
 		o := g.c.sigOf[r]
 		if o == nil || !g.c.bodyOf[r] {
 			return
 		}
 		g.bodies[o] = r
-		info := &routInfo{obj: o, parent: parent, labels: routineLabels(r)}
+		info := &routInfo{obj: o, parent: parent, labels: r.Labels}
 		g.scanRoutine(o, r, info)
 		infos = append(infos, info)
-		for _, n := range nestedRoutines(r) {
+		for _, n := range r.Routines {
 			walk(n, info)
 		}
 	}
@@ -799,29 +749,17 @@ func (g *gen) classify(p *ast.Program) {
 	}
 }
 
-func (g *gen) scanRoutine(o *obj, r ast.Routine, info *routInfo) {
-	var consts []*ast.ConstDef
-	var types []*ast.TypeDef
-	var vars []*ast.Decl
-	var body []ast.Stmt
-	switch r := r.(type) {
-	case *ast.Proc:
-		consts, types, vars, body = r.Consts, r.Types, r.Vars, r.Body
-	case *ast.Func:
-		consts, types, vars, body = r.Consts, r.Types, r.Vars, r.Body
-	default:
-		return
-	}
-	for _, d := range consts {
+func (g *gen) scanRoutine(o *obj, r *ast.Routine, info *routInfo) {
+	for _, d := range r.Consts {
 		g.scanExpr(o, d.Value, info)
 	}
-	for _, d := range types {
+	for _, d := range r.Types {
 		g.scanType(o, d.Type, info)
 	}
-	for _, d := range vars {
+	for _, d := range r.Vars {
 		g.scanType(o, d.Type, info)
 	}
-	g.scanStmts(o, body, routineLabels(r), info)
+	g.scanStmts(o, r.Body, r.Labels, info)
 }
 
 func (g *gen) scanStmts(o *obj, body []ast.Stmt, labels []string, info *routInfo) {
@@ -3273,17 +3211,12 @@ func madeName(s string) bool {
 var stringType = regexp.MustCompile(`^str[0-9]+$`)
 
 // noteTypeNames collects the name of every type in the program.
-func (g *gen) noteTypeNames(defs []*ast.TypeDef, rs []ast.Routine) {
+func (g *gen) noteTypeNames(defs []*ast.TypeDef, rs []*ast.Routine) {
 	for _, d := range defs {
 		g.typeNames[d.Name] = true
 	}
 	for _, r := range rs {
-		switch r := r.(type) {
-		case *ast.Proc:
-			g.noteTypeNames(r.Types, r.Routines)
-		case *ast.Func:
-			g.noteTypeNames(r.Types, r.Routines)
-		}
+		g.noteTypeNames(r.Types, r.Routines)
 	}
 }
 

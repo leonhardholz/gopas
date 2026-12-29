@@ -82,14 +82,8 @@ func arms(first, rest any) []*ast.Arm {
 }
 
 type block struct {
-	labels   []string
-	labelAt  []*ast.Name
-	consts   []*ast.ConstDef
-	types    []*ast.TypeDef
-	vars     []*ast.Decl
-	routines []ast.Routine
-	body     []ast.Stmt
-	open     ast.Stmt
+	ast.Block
+	open ast.Stmt
 }
 
 func asTypes(v any) []*ast.TypeDef {
@@ -317,15 +311,24 @@ func writeArgs(first, rest any) []ast.WriteArg {
 	return out
 }
 
-func routinesOf(v any) []ast.Routine {
+// forward completes r, a forward declaration of the routine name.
+func forward(c *current, name any, r *ast.Routine) *ast.Routine {
+	nm := name.(*ast.Name)
+	r.Name, r.Forward = nm.Ident, true
+	pin(c.pos.line, c.pos.col, r)
+	ast.SetNamePos(r, ast.At(nm).Line, ast.At(nm).Col)
+	return r
+}
+
+func routinesOf(v any) []*ast.Routine {
 	items, _ := v.([]any)
 	if len(items) == 0 {
 		return nil
 	}
-	out := make([]ast.Routine, len(items))
+	out := make([]*ast.Routine, len(items))
 	for i, item := range items {
 		seq := item.([]any)
-		out[i] = seq[0].(ast.Routine)
+		out[i] = seq[0].(*ast.Routine)
 	}
 	return out
 }
@@ -366,13 +369,7 @@ Program <- _ "program"i ![A-Za-z0-9] _ name:Ident params:ProgramParams? _ ";" _
 		Name:       name.(string),
 		Files:      labelTexts(files),
 		FileAt:     files,
-		Labels:     blk.labels,
-		LabelAt:    blk.labelAt,
-		Consts:     blk.consts,
-		Types:      blk.types,
-		Vars:       blk.vars,
-		Routines:   blk.routines,
-		Body:       blk.body,
+		Block:      blk.Block,
 		MissingEnd: blk.open,
 	}), nil
 }
@@ -392,16 +389,15 @@ Block <- labels:LabelPart? _ consts:ConstPart? _ types:TypePart? _ vars:VarPart?
 	if node.Open {
 		open = node
 	}
-	return &block{
-		labels:   labelTexts(at),
-		labelAt:  at,
-		consts:   asConsts(consts),
-		types:    asTypes(types),
-		vars:     asDecls(vars),
-		routines: routines.([]ast.Routine),
-		body:     node.Body,
-		open:     open,
-	}, nil
+	return &block{Block: ast.Block{
+		Labels:   labelTexts(at),
+		LabelAt:  at,
+		Consts:   asConsts(consts),
+		Types:    asTypes(types),
+		Vars:     asDecls(vars),
+		Routines: routines.([]*ast.Routine),
+		Body:     node.Body,
+	}, open: open}, nil
 }
 
 LabelPart <- "label"i ![A-Za-z0-9] _ first:Label rest:(_ "," _ Label)* _ ";" {
@@ -534,58 +530,17 @@ RoutinePart <- list:(Routine _ ";" _)* {
 Routine <- Func / Proc
 
 Func <- "function"i ![A-Za-z0-9] _ name:PosIdent formals:Formal? _ ":" _ result:Ident _ ";" _ ForwardDir {
-	nm := name.(*ast.Name)
-	fn := &ast.Func{Name: nm.Ident, Params: paramsOf(formals), Result: result.(string), Forward: true}
-	ast.SetPos(fn, c.pos.line, c.pos.col)
-	ast.SetNamePos(fn, ast.At(nm).Line, ast.At(nm).Col)
-	return fn, nil
+	return forward(c, name, &ast.Routine{Func: true, Params: paramsOf(formals), Result: result.(string)}), nil
 } / "function"i ![A-Za-z0-9] _ name:Ident formals:Formal? _ ":" _ result:Ident _ ";" _ b:Block {
-	blk := b.(*block)
-	return pin(c.pos.line, c.pos.col, &ast.Func{
-		Name:     name.(string),
-		Params:   paramsOf(formals),
-		Result:   result.(string),
-		Labels:   blk.labels,
-		LabelAt:  blk.labelAt,
-		Consts:   blk.consts,
-		Types:    blk.types,
-		Vars:     blk.vars,
-		Routines: blk.routines,
-		Body:     blk.body,
-	}), nil
+	return pin(c.pos.line, c.pos.col, &ast.Routine{Name: name.(string), Func: true, Params: paramsOf(formals), Result: result.(string), Block: b.(*block).Block}), nil
 } / "function"i ![A-Za-z0-9] _ name:Ident _ ";" _ b:Block {
-	blk := b.(*block)
-	return pin(c.pos.line, c.pos.col, &ast.Func{
-		Name:     name.(string),
-		Labels:   blk.labels,
-		LabelAt:  blk.labelAt,
-		Consts:   blk.consts,
-		Types:    blk.types,
-		Vars:     blk.vars,
-		Routines: blk.routines,
-		Body:     blk.body,
-	}), nil
+	return pin(c.pos.line, c.pos.col, &ast.Routine{Name: name.(string), Func: true, Block: b.(*block).Block}), nil
 }
 
 Proc <- "procedure"i ![A-Za-z0-9] _ name:PosIdent formals:Formal? _ ";" _ ForwardDir {
-	nm := name.(*ast.Name)
-	proc := &ast.Proc{Name: nm.Ident, Params: paramsOf(formals), Forward: true}
-	ast.SetPos(proc, c.pos.line, c.pos.col)
-	ast.SetNamePos(proc, ast.At(nm).Line, ast.At(nm).Col)
-	return proc, nil
+	return forward(c, name, &ast.Routine{Params: paramsOf(formals)}), nil
 } / "procedure"i ![A-Za-z0-9] _ name:Ident formals:Formal? _ ";" _ b:Block {
-	blk := b.(*block)
-	return pin(c.pos.line, c.pos.col, &ast.Proc{
-		Name:     name.(string),
-		Params:   paramsOf(formals),
-		Labels:   blk.labels,
-		LabelAt:  blk.labelAt,
-		Consts:   blk.consts,
-		Types:    blk.types,
-		Vars:     blk.vars,
-		Routines: blk.routines,
-		Body:     blk.body,
-	}), nil
+	return pin(c.pos.line, c.pos.col, &ast.Routine{Name: name.(string), Params: paramsOf(formals), Block: b.(*block).Block}), nil
 }
 
 ForwardDir <- "forward"i ![A-Za-z0-9] {
