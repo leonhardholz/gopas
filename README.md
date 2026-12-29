@@ -111,14 +111,25 @@ A subrange is stored as its host type. Without `-range`, a value outside the sub
 
 ## Benchmarks
 
-These figures are from one run of about a second on an AMD Ryzen 7 5700U. Another machine will produce different numbers. Both sides used the sources in `testdata/bench`. Free Pascal 3.2.2 was built with `-Miso -O3`.
+Both sides used the sources in `testdata/bench`. Free Pascal 3.2.2 was built with `-Miso -O3`. Compare gopas with Free Pascal on the same machine only: the two machines differ in processor, clock and cooling.
+
+AMD Ryzen 7 5700U laptop, one run of about a second:
 
 | Program | gopas | Free Pascal |
 | --- | --- | --- |
 | Whetstone | 2080 MWIPS (1.01 s) | 1736 MWIPS (1.21 s) |
 | Dhrystone | 15.5 million/s (1.06 s) | 5.56 million/s (2.97 s) |
 
-`go test -count=1 -v -run 'TestWhetstone|TestDhrystone' ./cmd/gopas` repeats the gopas measurement.
+Raspberry Pi 3 Model B+ (ARM, 1.4 GHz), Dhrystone with 5 million runs:
+
+| Program | gopas | Free Pascal |
+| --- | --- | --- |
+| Whetstone | 637 MWIPS (3.30 s) | 583 MWIPS (3.61 s) |
+| Dhrystone | 3.98 million/s (1.26 s) | 1.02 million/s (4.89 s) |
+
+The Raspberry Pi figures are the median of seven runs on an otherwise idle system. The programs took turns, each run started below 58 °C, and the processor stayed at its full clock.
+
+`go test -count=1 -v -run 'TestWhetstone|TestDhrystone' ./cmd/gopas` repeats the gopas measurement. Run it on an idle machine. A laptop should be plugged in and cool.
 
 ## Tests
 
