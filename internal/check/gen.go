@@ -24,9 +24,8 @@ type Options struct {
 	CompleteBool bool
 	Overflow     bool
 	Range        bool
-	// DisposeExpr allows dispose of a pointer expression. The standard
-	// requires a pointer variable, so this is off unless a program such as
-	// the ISO acceptance test needs it.
+	// DisposeExpr has no effect any more. dispose always allows a pointer
+	// expression: ISO 7185, 6.6.5.3.
 	DisposeExpr bool
 }
 

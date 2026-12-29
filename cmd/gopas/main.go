@@ -58,7 +58,7 @@ func run(args []string, io stdio) error {
 	fs.BoolVar(&complete, "complete", false, "evaluate both operands of and and or")
 	fs.BoolVar(&overflow, "overflow", false, "stop the program when integer arithmetic overflows")
 	fs.BoolVar(&rangeCheck, "range", false, "stop when a value is outside its range, or a case has no matching label")
-	fs.BoolVar(&disposeExpr, "disposeexpr", false, "allow dispose of a pointer expression")
+	fs.BoolVar(&disposeExpr, "disposeexpr", false, "no effect: dispose always allows a pointer expression")
 	fs.Usage = func() {
 		fmt.Fprintln(io.errOut, "usage: gopas [options] file.pas")
 		fs.PrintDefaults()

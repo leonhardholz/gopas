@@ -117,7 +117,7 @@ The defaults are short-circuit `and` and `or`, no overflow check, no range check
 - `-complete` evaluates both operands of `and` and `or`.
 - `-overflow` stops the program when integer arithmetic overflows.
 - `-range` stops when a value is outside its range, or a `case` has no matching label.
-- `-disposeexpr` allows `dispose` of a pointer expression.
+- `-disposeexpr` has no effect any more. `dispose` always allows a pointer expression, as the standard does.
 
 The options only add checks. None of them turns off a safety check of Go. For example, an index outside an array always stops the program.
 

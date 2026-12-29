@@ -1046,7 +1046,7 @@ func (c *checker) newDispose(name string, args []ast.Expr) {
 	op := c.operand(args[0], true)
 	c.threatObj(op.obj)
 	_, isPtr := op.typ.(*pointerType)
-	if !op.vr && !isInvalid(op.typ) && !(name == "dispose" && (c.opt.DisposeExpr || isPtr)) {
+	if !op.vr && !isInvalid(op.typ) && !(name == "dispose" && isPtr) {
 		c.errorf(ErrNeedPtr, name)
 	}
 	c.forbidComponent(args[0])
