@@ -379,7 +379,7 @@ func (t *Text) Eoln() bool {
 	return t.eof || t.line
 }
 
-// WriteInt writes n in a field of width columns. Width 0 or less selects the
+// WriteInt writes n in a field of width columns. A negative width selects the
 // default of 11. A value longer than width is written in full.
 func (t *Text) WriteInt(n int, width int) {
 	if width < 0 {
@@ -468,7 +468,7 @@ func formatReal(ax float64, format byte, prec int) string {
 	return strconv.FormatFloat(ax, format, prec, 64)
 }
 
-// WriteBool writes TRUE or FALSE. Width 0 or less selects the default of 5.
+// WriteBool writes TRUE or FALSE. A negative width selects the default of 5.
 // The field is exactly width columns, padded on the left or cut on the right.
 func (t *Text) WriteBool(b bool, width int) {
 	s := "FALSE"
@@ -481,7 +481,7 @@ func (t *Text) WriteBool(b bool, width int) {
 	t.write(pad(s, width, true))
 }
 
-// WriteChar writes c. Width 0 or less selects the default of 1.
+// WriteChar writes c. A negative width selects the default of 1.
 // The field is exactly width columns.
 func (t *Text) WriteChar(c byte, width int) {
 	if width < 0 {
@@ -490,7 +490,7 @@ func (t *Text) WriteChar(c byte, width int) {
 	t.write(pad(string([]byte{c}), width, true))
 }
 
-// WriteStr writes s. Width 0 or less selects the length of s.
+// WriteStr writes s. A negative width selects the length of s.
 // The field is exactly width columns.
 func (t *Text) WriteStr(s string, width int) {
 	if width < 0 {
