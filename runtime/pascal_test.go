@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"go/types"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -84,6 +85,12 @@ func TestWriteRealWidth(t *testing.T) {
 		{1.2345678901234567, 1, -1, " 1.2E+00"},
 		{-5.565, 15, -1, "-5.56500000E+00"},
 		{9.99, 7, -1, " 1.0E+01"},
+		{9.99, 8, -1, " 1.0E+01"},
+		{1.5e100, 12, -1, " 1.5000E+100"},
+		{1.5e100, 8, -1, " 1.5E+100"},
+		{9.96e99, 9, -1, " 9.96E+99"},
+		{9.996e99, 9, -1, " 1.0E+100"},
+		{2, 40, -1, "                  2.0000000000000000E+00"},
 		{1.25, 1, 2, "1.25"},
 	}
 	for _, tc := range cases {
@@ -287,6 +294,42 @@ func TestBundleTypes(t *testing.T) {
 		}
 		if _, err := (&types.Config{Importer: imp}).Check("main", fset, []*ast.File{f}, nil); err != nil {
 			t.Errorf("parts %b: %v", part, err)
+		}
+	}
+}
+
+// ISO 7185, 6.9.3.4: half a unit of the last digit is added, the rest is cut
+// off, and a minus sign needs a digit other than 0.
+func TestWriteRealRounding(t *testing.T) {
+	zero := 0.0
+	for _, tc := range []struct {
+		x           float64
+		width, frac int
+		want        string
+	}{
+		{0.125, 6, 2, "  0.13"}, {-0.125, 6, 2, " -0.13"}, {0.375, 6, 2, "  0.38"}, {0.25, 1, 1, "0.3"},
+		{0.5, 1, 1, "0.5"}, {9.5, 1, 1, "9.5"}, {99.96875, 1, 4, "99.9688"}, {0.15, 1, 1, "0.1"}, {1.005, 1, 2, "1.00"},
+		{-zero, 6, 2, "  0.00"}, {zero * -1, 1, 1, "0.0"}, {-0.001, 6, 2, "  0.00"}, {-0.005, 6, 2, " -0.01"}, {-0.0078125, 1, 6, "-0.007813"},
+		{1.25, 8, -1, " 1.3E+00"}, {-1.25, 8, -1, "-1.3E+00"}, {9.75, 8, -1, " 9.8E+00"}, {1250, 8, -1, " 1.3E+03"},
+		{99.5, 8, -1, " 1.0E+02"}, {0 * -1.0, 8, -1, " 0.0E+00"}, {-zero, 8, -1, " 0.0E+00"}, {1.5, 1, 1, "1.5"},
+	} {
+		x := tc.x
+		if x == 0 {
+			x = -zero
+		}
+		var b strings.Builder
+		w := Text{out: &b}
+		w.WriteReal(x, tc.width, tc.frac)
+		if b.String() != tc.want {
+			t.Errorf("WriteReal(%v, %d, %d) = %q want %q", x, tc.width, tc.frac, b.String(), tc.want)
+		}
+	}
+	for x, want := range map[float64]string{math.Inf(1): "+Inf", math.Inf(-1): "-Inf"} {
+		var b strings.Builder
+		w := Text{out: &b}
+		w.WriteReal(x, 1, 2)
+		if b.String() != want {
+			t.Errorf("got %q want %q", b.String(), want)
 		}
 	}
 }

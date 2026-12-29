@@ -368,7 +368,10 @@ func (t *Text) WriteInt(n int, width int) {
 // field when the integer part needs more room.
 func (t *Text) WriteReal(x float64, width, frac int) {
 	if frac >= 0 {
-		s := strconv.FormatFloat(x, 'f', frac, 64)
+		s := formatReal(abs(x), 'f', frac)
+		if x < 0 && strings.Trim(s, "0.") != "" {
+			s = "-" + strings.TrimPrefix(s, "+")
+		}
 		if width < 0 {
 			width = len(s)
 		}
@@ -388,24 +391,50 @@ func (t *Text) WriteReal(x float64, width, frac int) {
 func fitScientific(x float64, width int) string {
 	const full = 16
 	sign := byte(' ')
-	ax := x
+	ax := abs(x)
 	if x < 0 {
 		sign = '-'
-		ax = -x
 	}
-	best := signedSci(ax, 1, sign)
-	for prec := 2; prec <= full; prec++ {
-		s := signedSci(ax, prec, sign)
-		if len(s) > width {
-			break
-		}
-		best = s
+	// The sign, a digit, the point and an exponent such as E+00 take 7 columns.
+	prec := width - 7
+	if prec > full {
+		prec = full
 	}
-	return best
+	if prec < 1 {
+		prec = 1
+	}
+	s := signedSci(ax, prec, sign)
+	for len(s) > width && prec > 1 {
+		prec--
+		s = signedSci(ax, prec, sign)
+	}
+	return s
 }
 
 func signedSci(ax float64, prec int, sign byte) string {
-	return string(sign) + strconv.FormatFloat(ax, 'E', prec, 64)
+	return string(sign) + formatReal(ax, 'E', prec)
+}
+
+// abs is without the sign of a negative zero, too.
+func abs(x float64) float64 {
+	if x > 0 {
+		return x
+	}
+	return 0 - x
+}
+
+// formatReal is strconv.FormatFloat for ax >= 0, but a value that lies in the
+// middle is rounded up as in ISO 7185, 6.9.3.4, and not to the even digit.
+func formatReal(ax float64, format byte, prec int) string {
+	digits := func(prec int) string {
+		s, _, _ := strings.Cut(strconv.FormatFloat(ax, format, prec, 64), "E")
+		return s
+	}
+	const more = 60
+	if s := digits(prec + 1); strings.HasSuffix(s, "5") && digits(prec+1+more) == s+strings.Repeat("0", more) {
+		ax += ax * 0x1p-52 // the next larger value
+	}
+	return strconv.FormatFloat(ax, format, prec, 64)
 }
 
 // WriteBool writes TRUE or FALSE. Width 0 or less selects the default of 5.
