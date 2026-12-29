@@ -163,6 +163,7 @@ type checker struct {
 	sigOf      map[ast.Routine]*obj
 	bodyOf     map[ast.Routine]bool
 	forOf      map[*ast.For]*obj
+	inSet      ast.Expr // the right operand of in, whose members have no limit
 	// records are the record types currently being defined, innermost last.
 	// A field identifier's region is its whole record, including text above
 	// its defining-point and records nested inside it.

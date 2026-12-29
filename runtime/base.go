@@ -13,18 +13,21 @@ const (
 // named types with this underlying type; operations convert to Bits and back.
 type Bits [4]uint64
 
-// Incl returns s with n added. Ordinals outside 0..255 are ignored.
+// Incl returns s with n added. It panics when n is outside 0..255.
 func Incl(s Bits, n int) Bits {
 	if n < 0 || n > 255 {
-		return s
+		panic("set element out of 0..255")
 	}
 	s[uint(n)/64] |= 1 << (uint(n) % 64)
 	return s
 }
 
-// InclRange returns s with every ordinal from lo through hi added.
-// Ordinals outside 0..255 are ignored.
+// InclRange returns s with every ordinal from lo through hi added. It panics
+// when one is outside 0..255. When lo is greater than hi there is none.
 func InclRange(s Bits, lo, hi int) Bits {
+	if lo <= hi && (lo < 0 || hi > 255) {
+		panic("set element out of 0..255")
+	}
 	return fill(s, lo, hi)
 }
 
@@ -49,6 +52,20 @@ func In(n int, s Bits) bool {
 	}
 	return s[uint(n)/64]&(1<<(uint(n)%64)) != 0
 }
+
+// InRanges reports whether n is in one of the ranges, whose ends can lie
+// outside 0..255.
+func InRanges(n int, ranges ...[2]int) bool {
+	for _, r := range ranges {
+		if n >= r[0] && n <= r[1] {
+			return true
+		}
+	}
+	return false
+}
+
+// One is the range that has only n.
+func One(n int) [2]int { return [2]int{n, n} }
 
 // Union is the set sum.
 func Union(a, b Bits) Bits {

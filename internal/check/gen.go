@@ -2357,6 +2357,9 @@ func (g *gen) strSlice(e ast.Expr) string {
 func (g *gen) setOp(e *ast.Binary) string {
 	g.use(runtime.PartBase)
 	if e.Op == "in" {
+		if s, ok := g.ranges(e.Right); ok {
+			return fmt.Sprintf("rtInRanges(%s, %s)", g.asIntExpr(e.Left), s)
+		}
 		return fmt.Sprintf("rtIn(%s, %s)", g.asIntExpr(e.Left), g.setBits(e.Right))
 	}
 	l, r := g.setBits(e.Left), g.setBits(e.Right)
@@ -2379,6 +2382,34 @@ func (g *gen) setOp(e *ast.Binary) string {
 		g.errf("unknown set operator %s", e.Op)
 		return "false"
 	}
+}
+
+// ranges is the members of a set constructor on the right of in, when one may
+// lie outside the ordinals that a set can hold.
+func (g *gen) ranges(e ast.Expr) (string, bool) {
+	s, ok := unparen(e).(*ast.SetLit)
+	if !ok {
+		return "", false
+	}
+	need := false
+	var list []string
+	for _, el := range s.Elems {
+		if lo, hi, known := g.member(el); known {
+			need = need || lo <= hi && (lo < 0 || hi > 255)
+		} else {
+			need = need || host(g.op(el.Low).typ) == integerType
+		}
+		if el.High == nil {
+			list = append(list, "rtOne("+g.asIntExpr(el.Low)+")")
+			continue
+		}
+		list = append(list, "[2]int{"+g.asIntExpr(el.Low)+", "+g.asIntExpr(el.High)+"}")
+	}
+	return strings.Join(list, ", "), need
+}
+
+func (g *gen) member(el *ast.SetElem) (lo, hi int64, ok bool) {
+	return memberRange(el, func(e ast.Expr) *value { return g.op(e).val })
 }
 
 func (g *gen) setBits(e ast.Expr) string {
@@ -2404,17 +2435,16 @@ func (g *gen) setLit(e *ast.SetLit) string {
 	var known []string
 	var rest []*ast.SetElem
 	for _, el := range e.Elems {
-		lo := g.op(el.Low).val
-		hi, text := lo, pascal(el.Low)
-		if el.High != nil {
-			hi = g.op(el.High).val
-			text += ".." + pascal(el.High)
-		}
-		if !knownInt(lo) || !knownInt(hi) {
+		lo, hi, ok := g.member(el)
+		if !ok {
 			rest = append(rest, el)
 			continue
 		}
-		bits = runtime.InclRange(bits, int(lo.n), int(hi.n))
+		text := pascal(el.Low)
+		if el.High != nil {
+			text += ".." + pascal(el.High)
+		}
+		bits = runtime.InclRange(bits, int(lo), int(hi))
 		known = append(known, text)
 	}
 	s := bitsLit(bits)

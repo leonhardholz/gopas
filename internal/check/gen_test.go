@@ -510,6 +510,38 @@ func TestTruncTooLarge(t *testing.T) {
 	}
 }
 
+// A member of a set constructor after in can have any value. Elsewhere it is
+// limited to what a set can hold.
+func TestLargeSetMember(t *testing.T) {
+	src := `program p(output);
+const top = 1000;
+var i, n: integer; s: set of 0..9;
+function next: integer; begin n := n + 1; next := 300 + n end;
+begin
+  i := 300; n := 0;
+  writeln(i in [1..top], i in [i], i in ([5, 299..301]), i in [301..top], -1 in [-5..5], i in [500..400]);
+  writeln(i in [i - 1..i + 1], 301 in [next], n:2, 7 in [i, 7]);
+  s := [i - 299]; writeln(1 in s, [i..1] = [])
+end.
+`
+	if got := runGenerated(t, src); got != " TRUE TRUE TRUEFALSE TRUEFALSE\n TRUE TRUE 1 TRUE\n TRUE TRUE\n" {
+		t.Fatalf("got %q", got)
+	}
+	for _, body := range []string{"s := [i]", "s := [1..i]", "if [i] = [1] then", "s := s + [-i]"} {
+		src := "program p(output); var i: integer; s: set of 0..9; begin i := 300; " + body + " end.\n"
+		if got, err := runOutput(t, src, nil); err == nil || !strings.Contains(err.Error(), "set element out of 0..255") {
+			t.Errorf("%s: got %q, %v", body, got, err)
+		}
+	}
+	for _, body := range []string{"s := [300]", "s := s + [0..256]", "if 1 in s + [-1] then"} {
+		src := "program p(output); var s: set of 0..9; begin s := []; " + body + " end.\n"
+		_, errs := Generate(parseSource(t, src), nil)
+		if len(errs) != 1 || errs[0].Code != ErrSetMemberRange {
+			t.Errorf("%s: got %v", body, errs)
+		}
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

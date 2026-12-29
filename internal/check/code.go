@@ -80,6 +80,7 @@ const (
 	ErrWriteType        Code = 236
 	ErrDupProgramParam  Code = 301
 	ErrSetSize          Code = 398
+	ErrSetMemberRange   Code = 304
 	ErrConfRange        Code = 401
 	ErrConfType         Code = 402
 	ErrDivType          Code = 403
@@ -220,6 +221,7 @@ var textOf = map[Code]string{
 	ErrWriteKind:        "type error in write",
 	ErrDupProgramParam:  "program parameter '%s' declared twice",
 	ErrSetSize:          "set base exceeds 256 values",
+	ErrSetMemberRange:   "set member outside 0..255",
 	ErrConfRange:        "conformant bound out of range",
 	ErrConfType:         "conformant array type mismatch",
 	ErrDivType:          "'/' requires reals",

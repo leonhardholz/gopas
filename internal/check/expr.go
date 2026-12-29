@@ -219,6 +219,7 @@ func (c *checker) setLit(e *ast.SetLit) operand {
 	if len(e.Elems) == 0 {
 		return operand{typ: emptySet}
 	}
+	free := c.inSet == ast.Expr(e)
 	var base Type
 	for _, el := range e.Elems {
 		lo := c.expr(el.Low)
@@ -238,12 +239,46 @@ func (c *checker) setLit(e *ast.SetLit) operand {
 				c.errorf(ErrSetRange)
 			}
 		}
+		if lo, hi, ok := c.known(el); ok && !free && lo <= hi && (lo < 0 || hi > 255) {
+			c.errorf(ErrSetMemberRange)
+			return operand{typ: invalid}
+		}
 	}
 	return operand{typ: &setType{base: base, canon: true}}
 }
 
+// known is the range of a set member when its value is a constant.
+func (c *checker) known(el *ast.SetElem) (lo, hi int64, ok bool) {
+	return memberRange(el, func(e ast.Expr) *value { return c.raw[e].val })
+}
+
+func memberRange(el *ast.SetElem, val func(ast.Expr) *value) (lo, hi int64, ok bool) {
+	l := val(el.Low)
+	h := l
+	if el.High != nil {
+		h = val(el.High)
+	}
+	if !knownInt(l) || !knownInt(h) {
+		return 0, 0, false
+	}
+	return l.n, h.n, true
+}
+
+func unparen(e ast.Expr) ast.Expr {
+	for {
+		p, ok := e.(*ast.Paren)
+		if !ok {
+			return e
+		}
+		e = p.X
+	}
+}
+
 func (c *checker) binary(e *ast.Binary) operand {
 	l := c.expr(e.Left)
+	if e.Op == "in" {
+		c.inSet = unparen(e.Right)
+	}
 	r := c.expr(e.Right)
 	if isInvalid(l.typ) || isInvalid(r.typ) {
 		return operand{typ: invalid}
