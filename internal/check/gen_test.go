@@ -496,6 +496,20 @@ end.
 	}
 }
 
+// trunc and round stop when the integer does not exist.
+func TestTruncTooLarge(t *testing.T) {
+	src := "program p(output); var x: real; begin x := -2.5; write(trunc(x):1, round(x):3); x := 1e18; writeln(trunc(x) - round(x):2) end.\n"
+	if got := runGenerated(t, src); got != "-2 -3 0\n" {
+		t.Fatalf("got %q", got)
+	}
+	for _, f := range []string{"trunc(1e30)", "round(x)", "trunc(-x)"} {
+		src := "program p(output); var x: real; begin x := 9.3e18; writeln(" + f + ") end.\n"
+		if got, err := runOutput(t, src, nil); err == nil || !strings.Contains(err.Error(), "is not in -maxint..maxint") {
+			t.Errorf("%s: got %q, %v", f, got, err)
+		}
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

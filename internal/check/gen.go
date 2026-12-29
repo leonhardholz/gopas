@@ -2070,7 +2070,7 @@ func (g *gen) predefFun(name string, args []ast.Expr) string {
 		g.use(runtime.PartReal)
 		return "rtArctan(" + g.asReal(args[0]) + ")"
 	case "trunc":
-		g.use(runtime.PartBase)
+		g.use(runtime.PartReal)
 		return "rtTrunc(" + g.asReal(args[0]) + ")"
 	case "round":
 		g.use(runtime.PartReal)

@@ -250,6 +250,3 @@ func Chr(n int, check bool) byte {
 	}
 	return byte(n)
 }
-
-// Trunc returns the integer part of x, toward zero.
-func Trunc(x float64) int { return int(x) }
