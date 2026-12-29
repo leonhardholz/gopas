@@ -2245,9 +2245,11 @@ func (g *gen) value(e ast.Expr) string {
 			return "!(" + x + ")"
 		}
 		if e.Op == "-" {
-			if g.opt.Overflow && host(g.op(e.X).typ) == integerType {
+			// The smallest integer has no negative, which Go rejects.
+			v := g.op(e.X).val
+			if host(g.op(e.X).typ) == integerType && (g.opt.Overflow || knownInt(v) && g.op(e).val == nil) {
 				g.use(runtime.PartBase)
-				return fmt.Sprintf("rtSub(0, %s, true)", x)
+				return fmt.Sprintf("rtSub(0, %s, %t)", x, g.opt.Overflow)
 			}
 			return "(-(" + x + "))"
 		}
@@ -2396,15 +2398,7 @@ func (g *gen) goConst(e ast.Expr) bool {
 		// One on reals has a call in it.
 		return host(g.op(e).typ) == integerType && g.goConst(e.Left) && g.goConst(e.Right)
 	case *ast.CallExpr:
-		if g.c.callOf[e] != nil {
-			return false
-		}
-		for _, a := range e.Args {
-			if !g.goConst(a) {
-				return false
-			}
-		}
-		return true
+		return g.op(e).val != nil
 	default:
 		return false
 	}

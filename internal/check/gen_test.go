@@ -936,6 +936,31 @@ begin q end.
 	}
 }
 
+// Go calculates a constant expression at compile time. One that has no value
+// stops the program only when it is reached.
+func TestConstantWithoutValue(t *testing.T) {
+	src := `program p(output);
+type color = (red, blue);
+var i: integer; x: real; a: array [0..3] of integer;
+begin
+  i := 5; x := 1;
+  if i > 9 then begin
+    i := i div ord(red); i := maxint * ord('a'); i := maxint * (ord('a') + 1);
+    i := -(-maxint - 1); x := ord('a') * 1.0e308; x := -ord('b') * 1e308
+  end;
+  a[ord(blue)] := ord('a') - ord('0');
+  writeln(i:1, x:4:1, a[1]:3, -ord('a'):4, ord(blue) * 0.5:4:1, ord(true):2);
+  %s
+end.
+`
+	if got := runGenerated(t, fmt.Sprintf(src, "")); got != "5 1.0 49 -97 0.5 1\n" {
+		t.Fatalf("got %q", got)
+	}
+	if _, err := runOutput(t, fmt.Sprintf(src, "i := i div ord(red)"), nil); err == nil || !strings.Contains(err.Error(), "runtime error: division by zero") {
+		t.Fatalf("got %v", err)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

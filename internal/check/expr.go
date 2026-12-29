@@ -1,6 +1,10 @@
 package check
 
-import "github.com/leonhardholz/gopas/internal/ast"
+import (
+	"math"
+
+	"github.com/leonhardholz/gopas/internal/ast"
+)
 
 type operand struct {
 	typ Type
@@ -61,8 +65,14 @@ func (c *checker) operand(e ast.Expr, target bool) (op operand) {
 	case *ast.CallExpr:
 		o := c.lookup(e.Name)
 		c.noteCall(e, o)
-		t := c.call(e.Name, e.Args, false)
-		return operand{typ: t, obj: o}
+		op := operand{typ: c.call(e.Name, e.Args, false), obj: o}
+		if o != nil && o.predef == "ord" && len(e.Args) == 1 {
+			// It is a constant in Go, so its value has to be known.
+			if v := c.raw[e.Args[0]].val; v != nil && v.known && !v.real {
+				op.val = &value{typ: integerType, known: true, n: v.n}
+			}
+		}
+		return op
 	case *ast.SetLit:
 		return c.setLit(e)
 	case *ast.Indexed:
@@ -133,6 +143,9 @@ func signed(op string, v *value) *value {
 		return &out
 	}
 	if op == "-" {
+		if v.n == math.MinInt64 {
+			return nil
+		}
 		out.n = -v.n
 	}
 	return &out
