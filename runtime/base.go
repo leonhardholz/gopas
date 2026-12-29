@@ -123,21 +123,23 @@ func Unpack[T any](src, dst []T, start int, check bool) {
 	copy(dst[start:], src)
 }
 
-// SetFit panics when s contains an ordinal outside lo..hi.
-func SetFit(s Bits, lo, hi int) {
+// SetFit returns s, and panics when s contains an ordinal outside lo..hi.
+func SetFit(s Bits, lo, hi int) Bits {
 	allow := fill(Bits{}, lo, hi)
 	for i := range s {
 		if s[i]&^allow[i] != 0 {
 			panic("set element out of range")
 		}
 	}
+	return s
 }
 
-// InRange panics when n is outside lo..hi.
-func InRange(n, lo, hi int) {
-	if n < lo || n > hi {
+// InRange returns n, and panics when n is outside lo..hi.
+func InRange[T ~int | ~int64 | ~uint8](n T, lo, hi int) T {
+	if int(n) < lo || int(n) > hi {
 		panic("value out of range")
 	}
+	return n
 }
 
 // Step adds dir to n. When check is set, n must lie in lo..hi and the result

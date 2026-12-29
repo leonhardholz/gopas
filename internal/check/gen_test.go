@@ -303,6 +303,74 @@ end.
 	}
 }
 
+// A range test is part of its expression. It runs as often as the expression,
+// not at all when that is skipped, and it does not repeat or reorder calls.
+func TestRangeInExpression(t *testing.T) {
+	src := `program p(output);
+type digit = 0..9; low = 'a'..'f'; yes = true..true; small = set of 0..3;
+  color = (red, green, blue); warm = red..green;
+var i, n: integer; w: warm; s: small;
+function same(k: digit): integer; begin n := n + 1; same := k end;
+function ok(k: digit): boolean; begin n := n + 1; ok := true end;
+function one: integer; begin write('a'); one := 1 end;
+function two(k: digit): integer; begin write('b'); two := k end;
+function code(c: low): integer; begin code := ord(c) end;
+function flag(b: yes): boolean; begin flag := b end;
+function count(q: small): integer; begin if 3 in q then count := 1 else count := 0 end;
+function len(a: packed array [l..h: integer] of char): integer; begin len := h end;
+begin
+  i := 0;
+  while same(i) < 3 do i := i + 1;
+  writeln(i:1);
+  i := 20;
+  if (i < 10) and ok(i) then writeln('no') else writeln('skipped');
+  n := 0;
+  if same(same(same(1))) > 0 then writeln(n:1);
+  i := one + two(one);
+  writeln(i:2);
+  i := 0;
+  while len('abc') > i do i := i + 1;
+  writeln(i:1);
+  i := 0;
+  while count([i]) = 0 do i := i + 1;
+  writeln(i:1);
+  w := green; s := [1, 2];
+  writeln(code('a'):1, flag(true), ord(w):2, 2 in s)
+end.
+`
+	want := "3\nskipped\n3\naab 2\n3\n3\n97 TRUE 1 TRUE\n"
+	got, err := runOutput(t, src, &Options{Range: true})
+	if err != nil || got != want {
+		t.Fatalf("got %q, want %q: %v", got, want, err)
+	}
+	for _, body := range []string{
+		"n := 10; if n > 0 then writeln(same(n))",
+		"n := 4; s := [n]",
+		"w := succ(green)",
+	} {
+		i := strings.LastIndex(src, "\nbegin\n")
+		if got, err := runOutput(t, src[:i]+"\nbegin "+body+" end.\n", &Options{Range: true}); err == nil || !strings.Contains(err.Error(), "out of range") {
+			t.Errorf("%s: got %q, %v, want a range error", body, got, err)
+		}
+	}
+}
+
+func TestMixedArithmetic(t *testing.T) {
+	src := `program p(output);
+var i: integer; x: real;
+begin
+  i := 3; x := 0.5;
+  writeln(i + x:4:1, x - i:5:1, i * x:4:1, i / 2:4:1, i > x, x = i)
+end.
+`
+	for _, opt := range []*Options{nil, {Overflow: true}} {
+		got, err := runOutput(t, src, opt)
+		if err != nil || got != " 3.5 -2.5 1.5 1.5 TRUEFALSE\n" {
+			t.Errorf("got %q: %v", got, err)
+		}
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

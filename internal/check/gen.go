@@ -1481,14 +1481,14 @@ func (g *gen) assign(left, right ast.Expr) {
 	dst := g.op(left)
 	if dst.fn {
 		name := g.resultVar(dst.obj)
-		rhs := g.checked(dst.typ, g.op(right).typ, g.value(right))
+		rhs := g.checked(dst.typ, g.value(right))
 		g.line("%s = %s", name, g.cast(g.op(right).typ, dst.typ, rhs))
 		return
 	}
 	if g.assignArray(left, right) {
 		return
 	}
-	rhs := g.checked(dst.typ, g.op(right).typ, g.value(right))
+	rhs := g.checked(dst.typ, g.value(right))
 	g.line("%s = %s", g.storeTarget(left), g.cast(g.op(right).typ, dst.typ, rhs))
 }
 
@@ -1540,30 +1540,30 @@ func (g *gen) viewCount(v arrView) string {
 	return strconv.Itoa(n)
 }
 
-// checked emits a range test for rhs when one is required, and returns the
-// expression that holds the value. A subrange store and a set whose base is
-// known are tested. Other values are returned unchanged.
-func (g *gen) checked(dst, src Type, rhs string) string {
+// checked is rhs with a range test around it when one is required. A
+// subrange store and a set whose base is known are tested. The test is part
+// of the expression, so it runs when and as often as the expression does.
+func (g *gen) checked(dst Type, rhs string) string {
 	if !g.opt.Range {
 		return rhs
 	}
 	if lo, hi, ok := subrangeSpan(dst); ok {
-		tmp := g.fresh()
-		g.line("%s := %s", tmp, rhs)
 		g.use(runtime.PartBase)
-		g.line("rtInRange(%s, %s, %s)", g.asIntGo(src, tmp), g.intLit(lo), g.intLit(hi))
-		return tmp
+		switch host(dst) {
+		case booleanType:
+			return fmt.Sprintf("(rtInRange(rtB2I(%s), %s, %s) != 0)", rhs, g.intLit(lo), g.intLit(hi))
+		case charType:
+			// Go would take a character literal for a rune.
+			return fmt.Sprintf("rtInRange[uint8](%s, %s, %s)", rhs, g.intLit(lo), g.intLit(hi))
+		default:
+			return fmt.Sprintf("rtInRange(%s, %s, %s)", rhs, g.intLit(lo), g.intLit(hi))
+		}
 	}
 	if st, ok := dst.(*setType); ok {
-		lo, hi, ok := ordinalSpan(st.base)
-		if !ok {
-			return rhs
+		if lo, hi, ok := ordinalSpan(st.base); ok {
+			g.use(runtime.PartBase)
+			return fmt.Sprintf("rtSetFit(rtBits(%s), %s, %s)", rhs, g.intLit(lo), g.intLit(hi))
 		}
-		tmp := g.fresh()
-		g.line("%s := %s", tmp, rhs)
-		g.use(runtime.PartBase)
-		g.line("rtSetFit(rtBits(%s), %s, %s)", tmp, g.intLit(lo), g.intLit(hi))
-		return tmp
 	}
 	return rhs
 }
@@ -1741,7 +1741,7 @@ func (g *gen) callArgs(ps []*parm, args []ast.Expr) []string {
 			case parmVar:
 				out = append(out, g.addr(args[ai]))
 			default:
-				v := g.checked(p.typ, g.op(args[ai]).typ, g.value(args[ai]))
+				v := g.checked(p.typ, g.value(args[ai]))
 				out = append(out, g.cast(g.op(args[ai]).typ, p.typ, v))
 			}
 			ai++
@@ -1936,10 +1936,10 @@ func (g *gen) read(s *ast.Read) {
 			case realType:
 				g.line("%s = %s.ReadReal()", g.storeTarget(v), file)
 			case charType:
-				rhs := g.checked(dst, charType, file+".ReadChar()")
+				rhs := g.checked(dst, file+".ReadChar()")
 				g.line("%s = %s", g.storeTarget(v), rhs)
 			default:
-				rhs := g.checked(dst, integerType, file+".ReadInt()")
+				rhs := g.checked(dst, file+".ReadInt()")
 				g.line("%s = %s", g.storeTarget(v), rhs)
 			}
 			continue
@@ -1948,7 +1948,7 @@ func (g *gen) read(s *ast.Read) {
 		if src == nil {
 			src = dst
 		}
-		rhs := g.checked(dst, src, file+".Read()")
+		rhs := g.checked(dst, file+".Read()")
 		g.line("%s = %s", g.storeTarget(v), g.cast(src, dst, rhs))
 	}
 	if s.Ln {
@@ -1990,7 +1990,7 @@ func (g *gen) write(s *ast.Write) {
 			src := g.op(a.Value).typ
 			rhs := g.value(a.Value)
 			if elem != nil {
-				rhs = g.checked(elem, src, rhs)
+				rhs = g.checked(elem, rhs)
 				rhs = g.cast(src, elem, rhs)
 			}
 			g.line("%s.Write(%s)", file, rhs)
@@ -2259,8 +2259,12 @@ func (g *gen) binary(e *ast.Binary) string {
 	if lok && rok && ln == rn && (e.Op == "<" || e.Op == ">" || e.Op == "<=" || e.Op == ">=") {
 		return g.strCmp(e.Op, e.Left, e.Right)
 	}
-	l, r := g.value(e.Left), g.value(e.Right)
-	real := host(lt) == realType || host(rt) == realType
+	// An integer operand is converted when the operation is on reals.
+	side := g.value
+	if e.Op == "/" || host(lt) == realType || host(rt) == realType {
+		side = g.asReal
+	}
+	l, r := side(e.Left), side(e.Right)
 	switch e.Op {
 	case "and":
 		return g.boolOp("&&", l, r)
@@ -2268,32 +2272,29 @@ func (g *gen) binary(e *ast.Binary) string {
 		return g.boolOp("||", l, r)
 	case "/":
 		g.use(runtime.PartBase)
-		return fmt.Sprintf("rtQuo(%s, %s)", g.asReal(e.Left), g.asReal(e.Right))
+		return fmt.Sprintf("rtQuo(%s, %s)", l, r)
 	case "div":
 		return "(" + l + " / " + r + ")"
 	case "mod":
 		g.use(runtime.PartBase)
 		return fmt.Sprintf("rtMod(%s, %s)", l, r)
 	case "+", "-", "*":
-		if real {
-			return "(" + g.asReal(e.Left) + " " + e.Op + " " + g.asReal(e.Right) + ")"
-		}
-		if host(lt) == integerType && (g.opt.Overflow || g.constOverflow(e.Op, e.Left, e.Right)) {
+		if host(lt) == integerType && host(rt) == integerType && (g.opt.Overflow || g.constOverflow(e.Op, e.Left, e.Right)) {
 			g.use(runtime.PartBase)
 			fn := map[string]string{"+": "Add", "-": "Sub", "*": "Mul"}[e.Op]
 			return fmt.Sprintf("rt%s(%s, %s, %t)", fn, l, r, g.opt.Overflow)
 		}
 		return "(" + l + " " + e.Op + " " + r + ")"
 	case "=":
-		return "(" + g.cmpSide(e.Left, real) + " == " + g.cmpSide(e.Right, real) + ")"
+		return "(" + l + " == " + r + ")"
 	case "<>":
-		return "(" + g.cmpSide(e.Left, real) + " != " + g.cmpSide(e.Right, real) + ")"
+		return "(" + l + " != " + r + ")"
 	case "<", ">", "<=", ">=":
 		if host(lt) == booleanType || host(rt) == booleanType {
 			g.use(runtime.PartBase)
 			return fmt.Sprintf("(rtB2I(%s) %s rtB2I(%s))", l, e.Op, r)
 		}
-		return "(" + g.cmpSide(e.Left, real) + " " + e.Op + " " + g.cmpSide(e.Right, real) + ")"
+		return "(" + l + " " + e.Op + " " + r + ")"
 	default:
 		g.errf("unknown operator %s", e.Op)
 		return "false"
@@ -2310,13 +2311,6 @@ func (g *gen) constOverflow(op string, left, right ast.Expr) bool {
 
 func knownInt(v *value) bool {
 	return v != nil && v.known && !v.real
-}
-
-func (g *gen) cmpSide(e ast.Expr, real bool) string {
-	if real && host(g.op(e).typ) == integerType {
-		return g.asReal(e)
-	}
-	return g.value(e)
 }
 
 func (g *gen) boolOp(op, l, r string) string {
@@ -2571,9 +2565,7 @@ func (g *gen) scalarPtr(e ast.Expr) (ptr string, dyn []string, nums []int64) {
 	}
 	if s, ok := e.(*ast.Str); ok && len([]rune(s.Value)) != 1 {
 		n := len([]rune(s.Value))
-		tmp := g.fresh()
-		g.line("%s := %s", tmp, g.strLit(s.Value))
-		return "&" + tmp + "[0]", nil, []int64{1, int64(n)}
+		return "&(&" + g.strLit(s.Value) + ")[0]", nil, []int64{1, int64(n)}
 	}
 	v := g.viewOf(e)
 	if v.conf != nil {
