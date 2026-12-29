@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"go/ast"
-	"go/importer"
 	"go/parser"
 	"go/printer"
 	"go/token"
@@ -115,10 +114,11 @@ func prefixNames(fset *token.FileSet, files []*ast.File) error {
 		Defs: make(map[*ast.Ident]types.Object),
 		Uses: make(map[*ast.Ident]types.Object),
 	}
-	pkg, err := (&types.Config{Importer: importer.Default()}).Check("runtime", fset, files, info)
-	if err != nil {
-		return err
-	}
+	// Only the names of this package matter, so the imported ones stay unknown
+	// and the errors about them are ignored. To load the real packages, Go has
+	// to run its go command, which is slow.
+	conf := types.Config{Importer: noImports{}, Error: func(error) {}}
+	pkg, _ := conf.Check("runtime", fset, files, info)
 	names := map[types.Object]string{}
 	taken := map[string]bool{}
 	for _, obj := range info.Defs {
@@ -151,6 +151,15 @@ func prefixNames(fset *token.FileSet, files []*ast.File) error {
 		rename(id, obj)
 	}
 	return nil
+}
+
+// noImports imports every package as an empty one.
+type noImports struct{}
+
+func (noImports) Import(name string) (*types.Package, error) {
+	pkg := types.NewPackage(name, path.Base(name))
+	pkg.MarkComplete()
+	return pkg, nil
 }
 
 // Imports lists the package names that the runtime may import into a program.

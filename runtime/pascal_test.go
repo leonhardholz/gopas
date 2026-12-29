@@ -4,6 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"go/ast"
+	"go/importer"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"io"
 	"os"
 	"path/filepath"
@@ -258,6 +263,31 @@ func TestReadOnlyFile(t *testing.T) {
 			}()
 			fn()
 		}()
+	}
+}
+
+// Every selection of parts is a correct Go program. A name that is not renamed
+// everywhere, or one of another package that is, would be undefined.
+func TestBundleTypes(t *testing.T) {
+	imp := importer.Default()
+	seen := map[string]bool{}
+	for part := PartStop; part < PartStop<<1; part++ {
+		src, err := Bundle("package main\n\nfunc main() {\n\tdefer rtStop()\n}\n", part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if seen[src] {
+			continue
+		}
+		seen[src] = true
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, "main.go", src, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := (&types.Config{Importer: imp}).Check("main", fset, []*ast.File{f}, nil); err != nil {
+			t.Errorf("parts %b: %v", part, err)
+		}
 	}
 }
 
