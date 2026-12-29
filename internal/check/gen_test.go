@@ -836,6 +836,29 @@ end.
 	}
 }
 
+// A routine that is an actual parameter is the one that the name denotes
+// there, also when others have the same name.
+func TestRoutineArgument(t *testing.T) {
+	src := `program p(output);
+var n: integer;
+procedure app(procedure f); begin f end;
+procedure twice(function g(x: integer): integer; x: integer); begin writeln(g(g(x)):1) end;
+procedure q; begin writeln('global') end;
+procedure a; procedure q; begin writeln('a') end; begin app(q) end;
+procedure b;
+var k: integer;
+  procedure q; begin writeln('b', k:2) end;
+  procedure r; begin k := k + 1; app(q) end;
+  function sum(x: integer): integer; begin sum := x + k end;
+begin k := 1; r; app(r); twice(sum, 1) end;
+procedure main; begin n := n + 1; writeln('main', n:2) end;
+begin n := 0; a; b; app(q); app(main) end.
+`
+	if got := runLimited(t, src); got != "a\nb 2\nb 3\n7\nglobal\nmain 1\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

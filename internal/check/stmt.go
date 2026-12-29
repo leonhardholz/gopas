@@ -532,7 +532,9 @@ func (c *checker) match(params []*parm, args []ast.Expr) {
 			o := c.lookup(name.Ident)
 			if o == nil || o.predef != "" || !congruous(p, o) {
 				c.errorf(ErrProcMismatch)
+				continue
 			}
+			c.raw[name] = operand{typ: o.typ, obj: o}
 		}
 	}
 }
