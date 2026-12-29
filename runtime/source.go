@@ -13,6 +13,7 @@ const (
 	PartText                  // text files
 	PartFile                  // typed files; includes the text piece
 	PartGoto                  // goto out of a routine
+	PartStop                  // the message of a run-time error
 )
 
 //go:embed base.go
@@ -32,6 +33,9 @@ var fileSrc string
 
 //go:embed goto.go
 var gotoSrc string
+
+//go:embed stop.go
+var stopSrc string
 
 func sources(part Part) (out []string, cleanup bool) {
 	if part&PartFile != 0 {
@@ -55,6 +59,9 @@ func sources(part Part) (out []string, cleanup bool) {
 	}
 	if part&PartGoto != 0 {
 		out = append(out, gotoSrc)
+	}
+	if part&PartStop != 0 {
+		out = append(out, stopSrc)
 	}
 	return out, cleanup
 }

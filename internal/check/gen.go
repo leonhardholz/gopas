@@ -222,6 +222,8 @@ func (g *gen) program(p *ast.Program) {
 	g.emitLifted(p.Routines)
 	g.line("func main() {")
 	g.ind++
+	g.use(runtime.PartStop)
+	g.line("defer rtStop()")
 	if g.c.usedInput {
 		g.line("%s = rtInput()", g.hoist("input"))
 		g.line("rtProgramInput = &%s", g.hoist("input"))

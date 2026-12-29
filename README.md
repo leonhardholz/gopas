@@ -107,7 +107,9 @@ A variant record stores every field of every variant at once. The variants do no
 
 `dispose` does not free the record. It sets the pointer variable to nil, and the Go garbage collector reclaims the storage. Disposing a pointer that a `with` statement is using stops the program.
 
-A subrange is stored as its host type. Without `-range`, a value outside the subrange is kept. An index outside a Go array still panics, because the array has a fixed length.
+A subrange is stored as its host type. Without `-range`, a value outside the subrange is kept. An index outside a Go array still stops the program, because the array has a fixed length.
+
+A run-time error is reported in one line on standard error, such as `runtime error: index out of range`, and the exit status is 2. Recursion without an end is reported by Go itself, with a stack trace.
 
 ## Benchmarks
 

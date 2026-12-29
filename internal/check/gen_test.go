@@ -574,7 +574,7 @@ func TestDivisionByConstantZero(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 	for _, body := range []string{"i := i div z", "i := 1 div (z)", "i := 7 mod 0"} {
-		if got, err := runOutput(t, fmt.Sprintf(src, body), nil); err == nil || !strings.Contains(err.Error(), "panic: ") {
+		if got, err := runOutput(t, fmt.Sprintf(src, body), nil); err == nil || !strings.Contains(err.Error(), "runtime error: ") {
 			t.Errorf("%s: got %q, %v", body, got, err)
 		}
 	}
@@ -697,6 +697,33 @@ begin end.
 		if got := fmt.Sprint(at); got != want {
 			t.Fatalf("got %s, want %s", got, want)
 		}
+	}
+}
+
+// A run-time error is one line. The output and the files before it are kept,
+// and temporary files are removed.
+func TestRuntimeErrorMessage(t *testing.T) {
+	for body, want := range map[string]string{
+		"a[i] := 1":            "index out of range",
+		"i := i div (i - 9)":   "division by zero",
+		"p := nil; p^ := 1":    "the pointer is nil or undefined",
+		"i := i mod (i - 9)":   "invalid modulus",
+		"writeln(trunc(1e30))": "1e+30 is not in -maxint..maxint",
+		"q":                    "index out of range",
+	} {
+		src := `program t(output); label 1;
+var a: array [1..3] of integer; i: integer; p: ^integer; f: text;
+procedure q; label 2; begin if i = 0 then goto 1; a[i] := 2; goto 2; 2: end;
+begin i := 9; rewrite(f); write(f, 'x'); write('before '); ` + body + "; 1: end.\n"
+		_, err := runOutput(t, src, nil)
+		if err == nil || err.Error() != "exit status 1\nbefore runtime error: "+want+"\nexit status 2\n" {
+			t.Errorf("%s: got %v", body, err)
+		}
+	}
+	// Without any other part of the runtime.
+	src := "program t; var i: integer; begin i := 0; i := 1 div i end.\n"
+	if _, err := runOutput(t, src, nil); err == nil || !strings.Contains(err.Error(), "\nruntime error: division by zero\n") {
+		t.Errorf("got %v", err)
 	}
 }
 

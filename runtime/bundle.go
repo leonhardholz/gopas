@@ -89,7 +89,8 @@ func merge(files []*ast.File) *ast.File {
 	return out
 }
 
-// injectCleanup removes temporary files when main returns.
+// injectCleanup removes temporary files when main returns. It comes after a
+// deferred rtStop, which ends the program and so has to run last.
 func injectCleanup(src string) string {
 	i := strings.Index(src, "func main()")
 	if i < 0 {
@@ -100,6 +101,9 @@ func injectCleanup(src string) string {
 		return src
 	}
 	j += i + 1
+	if stop := "\n\tdefer rtStop()"; strings.HasPrefix(src[j:], stop) {
+		j += len(stop)
+	}
 	return src[:j] + "\n\tdefer rtCleanup()\n" + src[j:]
 }
 
