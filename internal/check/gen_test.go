@@ -1024,6 +1024,33 @@ end.
 	}
 }
 
+func TestFileOfChar(t *testing.T) {
+	src := `program p(output, f, g);
+type name = packed array [1..3] of char; rec = record n: name; c: 'a'..'z'; i: integer; b: boolean end;
+var f: file of char; g: file of rec; r: rec; c: char;
+begin
+  reset(f); while not eof(f) do begin read(f, c); write(ord(c):4) end; writeln;
+  rewrite(f); for c := 'a' to 'e' do write(f, c);
+  r.n := 'xyz'; r.c := 'q'; r.i := 258; r.b := true; rewrite(g); write(g, r);
+  r.n := '   '; r.i := 0; reset(g); read(g, r); writeln(r.n, r.c, r.i:4, r.b:5)
+end.
+`
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("A\n\xff\x00"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(buildGenerated(t, src))
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil || string(out) != "  65  10 255   0\nxyzq 258 TRUE\n" {
+		t.Fatalf("got %q, %v", out, err)
+	}
+	for name, want := range map[string]string{"f": "abcde", "g": "xyzq\x02\x01\x00\x00\x00\x00\x00\x00\x01"} {
+		if b, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(b) != want {
+			t.Errorf("%s: got %q, %v", name, b, err)
+		}
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

@@ -127,6 +127,10 @@ func structField(v reflect.Value, i int) reflect.Value {
 
 func writeVal(w io.Writer, v reflect.Value) error {
 	switch v.Kind() {
+	case reflect.Uint8:
+		// A character is one byte, as in the files of other programs.
+		_, err := w.Write([]byte{byte(v.Uint())})
+		return err
 	case reflect.Bool:
 		b := byte(0)
 		if v.Bool() {
@@ -136,7 +140,7 @@ func writeVal(w io.Writer, v reflect.Value) error {
 		return err
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		return binary.Write(w, binary.LittleEndian, v.Int())
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+	case reflect.Uint, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
 		return binary.Write(w, binary.LittleEndian, v.Uint())
 	case reflect.Float32, reflect.Float64:
 		return binary.Write(w, binary.LittleEndian, v.Float())
@@ -169,6 +173,13 @@ func writeVal(w io.Writer, v reflect.Value) error {
 
 func readVal(r io.Reader, v reflect.Value) error {
 	switch v.Kind() {
+	case reflect.Uint8:
+		var b [1]byte
+		if _, err := io.ReadFull(r, b[:]); err != nil {
+			return err
+		}
+		v.SetUint(uint64(b[0]))
+		return nil
 	case reflect.Bool:
 		var b [1]byte
 		if _, err := io.ReadFull(r, b[:]); err != nil {
@@ -183,7 +194,7 @@ func readVal(r io.Reader, v reflect.Value) error {
 		}
 		v.SetInt(n)
 		return nil
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+	case reflect.Uint, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
 		var n uint64
 		if err := binary.Read(r, binary.LittleEndian, &n); err != nil {
 			return err
