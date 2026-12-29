@@ -859,6 +859,25 @@ begin n := 0; a; b; app(q); app(main) end.
 	}
 }
 
+// A nested routine can call a procedural parameter of an enclosing one, and
+// pass it on.
+func TestOuterRoutineParameter(t *testing.T) {
+	src := `program p(output);
+procedure app(procedure f); begin f end;
+procedure a(procedure f; function g(x: integer): integer);
+  procedure b;
+    procedure c; begin f; app(f); writeln(g(1):1) end;
+  begin c end;
+begin b; app(b) end;
+procedure h; begin write('h ') end;
+function k(x: integer): integer; begin k := x + 1 end;
+begin a(h, k) end.
+`
+	if got := runGenerated(t, src); got != "h h 2\nh h 2\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

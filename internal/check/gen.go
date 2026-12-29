@@ -1003,7 +1003,14 @@ func (g *gen) closeForCapture(info *routInfo, v *obj) {
 }
 
 func (g *gen) noteRoutine(o *obj, info *routInfo) {
-	if o == nil || o.param || o.predef != "" {
+	if o == nil || o.predef != "" {
+		return
+	}
+	if o.param {
+		// It is a variable of the routine that has the parameter.
+		if g.captures(info.obj, o) {
+			g.closeForCapture(info, o)
+		}
 		return
 	}
 	if o.kind != kindProc && o.kind != kindFunc {
