@@ -117,6 +117,8 @@ The defaults are short-circuit `and` and `or`, no overflow check, no range check
 - `-range` stops when a value is outside its range, or a `case` has no matching label.
 - `-disposeexpr` allows `dispose` of a pointer expression.
 
+The options only add checks. None of them turns off a safety check of Go. For example, an index outside an array always stops the program.
+
 ## Translation
 
 `integer` is a Go `int`, `real` is `float64`, `char` is a byte, and `boolean` is `bool`. An array is a Go array. A set is a bit vector of the ordinals 0 through 255. A nested routine is a Go function, or a closure when it uses an enclosing variable. A `goto` inside a routine is a Go `goto`. One out of a routine is a panic that the block with the label recovers. A simple program variable that no routine uses is a local variable of `main`, and any other is global. The runtime is copied into the generated program. `input` and `output` are standard input and standard output. `reset(input)` goes back to the start of a redirected file. It has no effect on a pipe or a terminal.
