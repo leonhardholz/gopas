@@ -528,42 +528,28 @@ func (c *checker) routine(r ast.Routine) {
 
 func (c *checker) proc(p *ast.Proc) {
 	defer c.locate(p)()
-	if !p.Forward {
-		if o := c.scope.objs[p.Name]; o != nil && o.kind == kindProc && o.forward && !o.done && len(p.Params) == 0 {
-			o.done = true
-			o.forward = false
-			c.sigOf[p] = o
-			c.bodyOf[p] = true
-			c.routineBody(o, p.Labels, p.LabelAt, p.Consts, p.Types, p.Vars, p.Routines, p.Body)
-			return
-		}
-	}
-	params := c.signature(p.Params)
-	o := &obj{name: p.Name, kind: kindProc, params: params, forward: p.Forward, done: !p.Forward, at: p}
-	if !c.insert(o) {
-		return
-	}
-	c.sigOf[p] = o
-	c.bodyOf[p] = !p.Forward
-	if !p.Forward {
+	body := func(o *obj) {
 		c.routineBody(o, p.Labels, p.LabelAt, p.Consts, p.Types, p.Vars, p.Routines, p.Body)
 	}
+	if !p.Forward && len(p.Params) == 0 && c.resume(p, p.Name, kindProc, body) {
+		return
+	}
+	params := c.signature(p.Params)
+	c.declare(p, &obj{name: p.Name, kind: kindProc, params: params, forward: p.Forward, done: !p.Forward, at: p}, body)
 }
 
 func (c *checker) fun(f *ast.Func) {
 	defer c.locate(f)()
+	body := func(o *obj) {
+		c.fns = append(c.fns, o)
+		c.routineBody(o, f.Labels, f.LabelAt, f.Consts, f.Types, f.Vars, f.Routines, f.Body)
+		c.fns = c.fns[:len(c.fns)-1]
+		if !o.assigned {
+			c.errorf(ErrFuncResult, o.name)
+		}
+	}
 	if !f.Forward && f.Result == "" && len(f.Params) == 0 {
-		if o := c.scope.objs[f.Name]; o != nil && o.kind == kindFunc && o.forward && !o.done {
-			o.done = true
-			o.forward = false
-			c.sigOf[f] = o
-			c.bodyOf[f] = true
-			c.fns = append(c.fns, o)
-			c.routineBody(o, f.Labels, f.LabelAt, f.Consts, f.Types, f.Vars, f.Routines, f.Body)
-			c.fns = c.fns[:len(c.fns)-1]
-			if !o.assigned {
-				c.errorf(ErrFuncResult, o.name)
-			}
+		if c.resume(f, f.Name, kindFunc, body) {
 			return
 		}
 		c.errorf(ErrNoResult, f.Name)
@@ -576,19 +562,34 @@ func (c *checker) fun(f *ast.Func) {
 		}
 	}
 	params := c.signature(f.Params)
-	o := &obj{name: f.Name, kind: kindFunc, typ: result, params: params, forward: f.Forward, done: !f.Forward, at: f}
+	c.declare(f, &obj{name: f.Name, kind: kindFunc, typ: result, params: params, forward: f.Forward, done: !f.Forward, at: f}, body)
+}
+
+// resume checks the block r of a routine that was declared forward. It
+// reports false when there is no such routine.
+func (c *checker) resume(r ast.Routine, name string, kind objKind, body func(*obj)) bool {
+	o := c.scope.objs[name]
+	if o == nil || o.kind != kind || !o.forward || o.done {
+		return false
+	}
+	o.done = true
+	o.forward = false
+	c.sigOf[r] = o
+	c.bodyOf[r] = true
+	body(o)
+	return true
+}
+
+// declare enters the routine o of the declaration r, and checks its block
+// unless that follows later.
+func (c *checker) declare(r ast.Routine, o *obj, body func(*obj)) {
 	if !c.insert(o) {
 		return
 	}
-	c.sigOf[f] = o
-	c.bodyOf[f] = !f.Forward
-	if !f.Forward {
-		c.fns = append(c.fns, o)
-		c.routineBody(o, f.Labels, f.LabelAt, f.Consts, f.Types, f.Vars, f.Routines, f.Body)
-		c.fns = c.fns[:len(c.fns)-1]
-		if !o.assigned {
-			c.errorf(ErrFuncResult, o.name)
-		}
+	c.sigOf[r] = o
+	c.bodyOf[r] = !o.forward
+	if !o.forward {
+		body(o)
 	}
 }
 

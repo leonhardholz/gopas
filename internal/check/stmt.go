@@ -1,8 +1,6 @@
 package check
 
 import (
-	"unicode"
-
 	"github.com/leonhardholz/gopas/internal/ast"
 )
 
@@ -613,7 +611,7 @@ func (c *checker) schemaBounds(actual Type, schema *confSchema) ([][2]int64, boo
 		if !ok {
 			return nil, false
 		}
-		lo, hi, known := indexLimits(a.index)
+		lo, hi, known := ordinalSpan(a.index)
 		if !known {
 			return nil, false
 		}
@@ -625,30 +623,6 @@ func (c *checker) schemaBounds(actual Type, schema *confSchema) ([][2]int64, boo
 		schema = schema.nested
 	}
 	return out, true
-}
-
-func indexLimits(t Type) (int64, int64, bool) {
-	if s, ok := t.(*subrangeType); ok {
-		if s.lo == nil || s.hi == nil || !s.lo.known || !s.hi.known {
-			return 0, 0, false
-		}
-		return s.lo.n, s.hi.n, true
-	}
-	switch h := host(t).(type) {
-	case *enumType:
-		if len(h.names) == 0 {
-			return 0, 0, false
-		}
-		return 0, int64(len(h.names) - 1), true
-	case *basic:
-		switch h {
-		case booleanType:
-			return 0, 1, true
-		case charType:
-			return 0, unicode.MaxRune, true
-		}
-	}
-	return 0, 0, false
 }
 
 func sameBounds(a, b [][2]int64) bool {

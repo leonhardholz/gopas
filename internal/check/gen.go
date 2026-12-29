@@ -842,7 +842,7 @@ func (g *gen) scanStmt(o *obj, s ast.Stmt, labels []string, info *routInfo) {
 	case *ast.Labeled:
 		g.scanStmt(o, s.Stmt, labels, info)
 	case *ast.Goto:
-		if !listed(s.Label, labels) {
+		if !hasLabel(labels, s.Label) {
 			g.closeForGoto(info, s.Label)
 		}
 	}
@@ -854,19 +854,10 @@ func (g *gen) scanStmt(o *obj, s ast.Stmt, labels []string, info *routInfo) {
 func (g *gen) closeForGoto(info *routInfo, label string) {
 	for cur := info; cur != nil; cur = cur.parent {
 		g.closure[cur.obj] = true
-		if cur.parent != nil && listed(label, cur.parent.labels) {
+		if cur.parent != nil && hasLabel(cur.parent.labels, label) {
 			return
 		}
 	}
-}
-
-func listed(name string, labels []string) bool {
-	for _, lab := range labels {
-		if lab == name {
-			return true
-		}
-	}
-	return false
 }
 
 func (g *gen) scanExpr(o *obj, e ast.Expr, info *routInfo) {

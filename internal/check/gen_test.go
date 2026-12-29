@@ -888,24 +888,7 @@ func TestLineEndDoesNotWait(t *testing.T) {
 func expectBeforeInput(t *testing.T, first, want, body string) {
 	t.Helper()
 	src := "program p(input, output);\nvar c: char;\nbegin " + body + " end.\n"
-	prog := parseSource(t, src)
-	out, errs := Generate(prog, nil)
-	if len(errs) > 0 {
-		t.Fatal(errs)
-	}
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example\n\ngo 1.18\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(out), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	bin := filepath.Join(dir, "p")
-	build := exec.Command("go", "build", "-o", bin, ".")
-	build.Dir = dir
-	if bout, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, bout)
-	}
+	bin := buildGenerated(t, src)
 	cmd := exec.Command(bin)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -1600,35 +1583,47 @@ end.
 	}
 }
 
-func runLimited(t *testing.T, src string) string {
+// translate writes the Go program for src into a new module and returns its
+// directory.
+func translate(t *testing.T, src string, opt *Options) string {
 	t.Helper()
-	prog := parseSource(t, src)
-	out, errs := Generate(prog, nil)
+	out, errs := Generate(parseSource(t, src), opt)
 	if len(errs) > 0 {
-		t.Fatal(errs)
+		t.Fatal(errs, out)
 	}
 	dir := t.TempDir()
-	mod := "module example\n\ngo 1.18\n"
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(mod), 0o644); err != nil {
-		t.Fatal(err)
+	for name, text := range map[string]string{"go.mod": "module example\n\ngo 1.18\n", "main.go": out} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(out), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	build := exec.Command("go", "build", "-o", filepath.Join(dir, "p"), ".")
+	return dir
+}
+
+// buildGenerated returns the path of the executable for src.
+func buildGenerated(t *testing.T, src string) string {
+	t.Helper()
+	dir := translate(t, src, nil)
+	bin := filepath.Join(dir, "p")
+	build := exec.Command("go", "build", "-o", bin, ".")
 	build.Dir = dir
-	if bout, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s\n%s", err, bout, out)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
 	}
+	return bin
+}
+
+func runLimited(t *testing.T, src string) string {
+	t.Helper()
+	bin := buildGenerated(t, src)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, filepath.Join(dir, "p"))
-	got, err := cmd.CombinedOutput()
+	got, err := exec.CommandContext(ctx, bin).CombinedOutput()
 	if ctx.Err() == context.DeadlineExceeded {
-		t.Fatalf("program did not finish\n%s", out)
+		t.Fatalf("program did not finish\n%s", src)
 	}
 	if err != nil {
-		t.Fatalf("run: %v\n%s\n%s", err, got, out)
+		t.Fatalf("run: %v\n%s\n%s", err, got, src)
 	}
 	return string(got)
 }
@@ -1641,27 +1636,23 @@ func runGenerated(t *testing.T, src string) string {
 // runGeneratedInput runs src with input as its standard input.
 func runGeneratedInput(t *testing.T, src, input string) string {
 	t.Helper()
-	prog := parseSource(t, src)
-	out, errs := Generate(prog, nil)
-	if len(errs) > 0 {
-		t.Fatal(errs, out)
+	got, err := goRun(translate(t, src, nil), input)
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, src)
 	}
-	dir := t.TempDir()
-	mod := "module example\n\ngo 1.18\n"
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(mod), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(out), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	return got
+}
+
+// goRun runs the program in dir. The error includes the output.
+func goRun(dir, input string) (string, error) {
 	cmd := exec.Command("go", "run", ".")
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(input)
 	got, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("run: %v\n%s\n%s", err, got, out)
+		return "", fmt.Errorf("%v\n%s", err, got)
 	}
-	return string(got)
+	return string(got), nil
 }
 
 func TestRangeChecks(t *testing.T) {
@@ -1700,26 +1691,7 @@ func runOpt(t *testing.T, src string, opt *Options) error {
 
 func runOutput(t *testing.T, src string, opt *Options) (string, error) {
 	t.Helper()
-	prog := parseSource(t, src)
-	out, errs := Generate(prog, opt)
-	if len(errs) > 0 {
-		t.Fatal(errs, out)
-	}
-	dir := t.TempDir()
-	mod := "module example\n\ngo 1.18\n"
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(mod), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(out), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command("go", "run", ".")
-	cmd.Dir = dir
-	got, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("%v\n%s", err, got)
-	}
-	return string(got), nil
+	return goRun(translate(t, src, opt), "")
 }
 
 func TestConstOverflow(t *testing.T) {
