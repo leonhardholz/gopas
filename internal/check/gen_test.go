@@ -975,6 +975,33 @@ end.
 	}
 }
 
+// The variable of a with statement cannot be disposed of, through any
+// pointer. Another one can.
+func TestDisposeInWith(t *testing.T) {
+	src := `program p(output);
+type link = ^node; node = record v: integer; next: link end;
+var p, q: link; a: array [1..2] of link; n: integer;
+function f(i: integer): integer; begin n := n + 1; f := i end;
+begin
+  n := 0; new(p); p^.v := 1; new(p^.next); p^.next^.v := 2; q := p; new(a[1]); a[2] := q;
+  with p^ do begin
+    p := next; dispose(p); dispose(a[f(1)]); next := nil;
+    write(v:1, n:2, p = nil, a[1] = nil);
+    with q^ do begin %s end
+  end;
+  dispose(q); writeln(q = nil)
+end.
+`
+	if got := runGenerated(t, fmt.Sprintf(src, "")); got != "1 1 TRUE TRUE TRUE\n" {
+		t.Fatalf("got %q", got)
+	}
+	for _, body := range []string{"dispose(q)", "dispose(a[2])"} {
+		if _, err := runOutput(t, fmt.Sprintf(src, body), nil); err == nil || !strings.Contains(err.Error(), "runtime error: dispose of a variable in use by with\n") {
+			t.Errorf("%s: %v", body, err)
+		}
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

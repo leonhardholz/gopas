@@ -1729,24 +1729,20 @@ func (g *gen) withStmt(s *ast.With) {
 	}
 }
 
-// withRef reports that an active with statement holds the variable p^.
-// Disposing that pointer removes a variable the with still names.
-func (g *gen) withRef(p ast.Expr) bool {
-	name, ok := p.(*ast.Name)
+// withRefs is the variables of the active with statements that p could point
+// to. It is an error to dispose of one: ISO 7185, 6.5.4.
+func (g *gen) withRefs(p Type) []string {
+	ptr, ok := p.(*pointerType)
 	if !ok {
-		return false
+		return nil
 	}
+	var out []string
 	for _, rec := range g.withLive {
-		d, ok := rec.(*ast.Deref)
-		if !ok {
-			continue
-		}
-		n, ok := d.Base.(*ast.Name)
-		if ok && n.Ident == name.Ident {
-			return true
+		if _, ok := unparen(rec).(*ast.Deref); ok && sameType(ptr.base, g.op(rec).typ) {
+			out = append(out, g.withTmp[rec])
 		}
 	}
-	return false
+	return out
 }
 
 func (g *gen) callStmt(s *ast.Call) {
@@ -1878,16 +1874,36 @@ func (g *gen) predefStmt(name string, args []ast.Expr) {
 			return
 		}
 		op := g.op(args[0])
-		if g.withRef(args[0]) {
-			g.line("panic(\"dispose\")")
+		refs := g.withRefs(op.typ)
+		if len(refs) == 0 {
+			if op.vr {
+				g.line("%s = nil", g.storeTarget(args[0]))
+			} else {
+				// The pointer is a temporary. Nothing remains to clear.
+				g.line("_ = %s", g.value(args[0]))
+			}
 			return
 		}
-		if !op.vr {
-			// The pointer is a temporary. Nothing remains to clear.
-			g.line("_ = %s", g.value(args[0]))
-			return
+		// The argument is evaluated once.
+		p, v := g.fresh(), g.value(args[0])
+		if op.vr {
+			g.line("%s := &(%s)", p, g.lvalue(args[0]))
+			v = "*" + p
+		} else {
+			g.line("%s := %s", p, v)
+			v = p
 		}
-		g.line("%s = nil", g.storeTarget(args[0]))
+		for i, ref := range refs {
+			refs[i] = v + " == " + ref
+		}
+		g.line("if %s {", strings.Join(refs, " || "))
+		g.ind++
+		g.line("panic(\"dispose of a variable in use by with\")")
+		g.ind--
+		g.line("}")
+		if op.vr {
+			g.line("%s = nil", v)
+		}
 	case "pack":
 		if len(args) != 3 {
 			return
