@@ -226,7 +226,16 @@ end.
 }
 
 func TestPromptVisibleBeforeRead(t *testing.T) {
-	expectBeforeInput(t, "", "go", "write('go'); readln")
+	for _, body := range []string{
+		"write('go'); readln",
+		"write('go'); read(c)",
+		"write('go'); if eoln then",
+		"write('go'); if eof then",
+		"write('go'); get(input)",
+		"write('go'); c := input^",
+	} {
+		expectBeforeInput(t, "", "go", body)
+	}
 }
 
 // Reading a line end does not wait for the line after it.

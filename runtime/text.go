@@ -110,6 +110,7 @@ type Text struct {
 	past     bool
 	saw      bool
 	endedNL  bool
+	prompt   *Text
 }
 
 // Output is the program parameter output. Writes are buffered and flushed
@@ -122,6 +123,10 @@ func Input() Text {
 	t.br = bufio.NewReader(os.Stdin)
 	return t
 }
+
+// FlushFirst makes t write what out holds before t waits for input, so that
+// a prompt written without a line marker is visible.
+func (t *Text) FlushFirst(out *Text) { t.prompt = out }
 
 // Bind records the external name of a program parameter.
 func (t *Text) Bind(name string) { t.name = name }
@@ -222,6 +227,9 @@ func (t *Text) prepare() {
 		t.line = false
 		t.buf = 0
 		return
+	}
+	if t.prompt != nil && t.br.Buffered() == 0 {
+		t.prompt.Flush()
 	}
 	b, err := t.br.ReadByte()
 	if err != nil {
