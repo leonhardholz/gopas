@@ -1095,7 +1095,7 @@ func (g *gen) prologue(ps []*parm) {
 		if g.fn != nil && g.fn.inner != nil {
 			g.noteUse(g.fn.inner.objs[p.name])
 		}
-		g.line("%s := int(%s)", nn, n)
+		g.line("%s := %s", nn, n)
 		g.line("%s := make([]%s, %s)", buf, elem, nn)
 		g.line("if %s > 0 { rtMove(%s, &%s[0], %s) }", nn, src, buf, nn)
 		g.line("var %s *%s", dst, elem)
@@ -1506,7 +1506,7 @@ func (g *gen) assignArray(left, right ast.Expr) bool {
 	if schema == nil {
 		schema = rv.conf
 	}
-	g.line("rtMove(%s, %s, int(%s))", g.elemPtr(rv, schema), g.elemPtr(lv, schema), g.viewCount(lv, schema))
+	g.line("rtMove(%s, %s, %s)", g.elemPtr(rv, schema), g.elemPtr(lv, schema), g.viewCount(lv, schema))
 	return true
 }
 
@@ -1874,7 +1874,7 @@ func (g *gen) packOff(arr, index ast.Expr) string {
 	v := g.viewOf(arr)
 	if v.conf != nil && len(v.bnds) >= 1 {
 		lo := g.asIntGo(v.bnds[0].typ, g.boundGo(v.bnds[0]))
-		return fmt.Sprintf("int((%s)-(%s))", g.asIntExpr(index), lo)
+		return fmt.Sprintf("(%s)-(%s)", g.asIntExpr(index), lo)
 	}
 	return g.indexOff(g.arrayBase(arr), index)
 }
@@ -1893,7 +1893,7 @@ func (g *gen) asSlice(e ast.Expr) string {
 	lo := g.asIntGo(v.bnds[0].typ, g.boundGo(v.bnds[0]))
 	hi := g.asIntGo(v.bnds[1].typ, g.boundGo(v.bnds[1]))
 	n := fmt.Sprintf("((%s)-(%s)+1)", hi, lo)
-	return fmt.Sprintf("unsafe.Slice(%s, int(%s))", v.place, n)
+	return fmt.Sprintf("unsafe.Slice(%s, %s)", v.place, n)
 }
 
 func (g *gen) arrayBase(e ast.Expr) Type {
@@ -1909,7 +1909,30 @@ func (g *gen) indexOff(index Type, e ast.Expr) string {
 	if !ok {
 		lo = 0
 	}
-	return fmt.Sprintf("int((%s)-(%s))", g.asIntExpr(e), g.intLit(lo))
+	return g.offset(e, lo)
+}
+
+// offset is the zero-based Go index for e when the first index is lo.
+func (g *gen) offset(e ast.Expr, lo int64) string {
+	lit := e
+	if u, ok := lit.(*ast.Unary); ok {
+		lit = u.X
+	}
+	switch lit.(type) {
+	case *ast.Int, *ast.Str:
+		if v := g.op(e).val; knownInt(v) {
+			return g.intLit(v.n - lo)
+		}
+	}
+	v := g.asIntExpr(e)
+	switch {
+	case lo > 0:
+		return v + " - " + g.intLit(lo)
+	case lo < 0:
+		return v + " + " + g.intLit(-lo)
+	default:
+		return v
+	}
 }
 
 func (g *gen) read(s *ast.Read) {
@@ -2012,7 +2035,7 @@ func (g *gen) write(s *ast.Write) {
 func (g *gen) writeArg(file string, a ast.WriteArg) {
 	w := "-1"
 	if a.Width != nil {
-		w = "int(" + g.asIntExpr(a.Width) + ")"
+		w = g.asIntExpr(a.Width)
 	}
 	t := g.op(a.Value).typ
 	switch {
@@ -2021,7 +2044,7 @@ func (g *gen) writeArg(file string, a ast.WriteArg) {
 	case host(t) == realType:
 		f := "-1"
 		if a.Frac != nil {
-			f = "int(" + g.asIntExpr(a.Frac) + ")"
+			f = g.asIntExpr(a.Frac)
 		}
 		g.line("%s.WriteReal(%s, %s, %s)", file, g.asReal(a.Value), w, f)
 	case host(t) == booleanType:
@@ -2664,7 +2687,10 @@ func (g *gen) stepIndex(v arrView, ix ast.Expr) arrView {
 		hi := g.asIntGo(v.bnds[1].typ, g.boundGo(v.bnds[1]))
 		diff := fmt.Sprintf("rtIdx(%s, %s, %s, %t)", g.asIntExpr(ix), lo, hi, g.opt.Range)
 		stride := g.confStride(a.elem, v.bnds[2:])
-		ptr := fmt.Sprintf("rtElem(%s, (%s)*int(%s))", v.place, diff, stride)
+		if stride != "1" {
+			diff += " * " + stride
+		}
+		ptr := fmt.Sprintf("rtElem(%s, %s)", v.place, diff)
 		if v.conf.nested != nil {
 			return arrView{place: ptr, typ: a.elem, conf: v.conf.nested, bnds: v.bnds[2:]}
 		}
@@ -2675,8 +2701,7 @@ func (g *gen) stepIndex(v arrView, ix ast.Expr) arrView {
 		g.errf("array bounds are not static")
 		lo = 0
 	}
-	off := fmt.Sprintf("int((%s)-(%s))", g.asIntExpr(ix), g.intLit(lo))
-	return arrView{place: v.place + "[" + off + "]", typ: a.elem}
+	return arrView{place: v.place + "[" + g.offset(ix, lo) + "]", typ: a.elem}
 }
 
 func (g *gen) confStride(t Type, bnds []*obj) string {

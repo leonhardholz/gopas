@@ -750,6 +750,33 @@ end.
 	}
 }
 
+// An index is written without a calculation when it is a constant.
+func TestIndexForm(t *testing.T) {
+	src := `program p(output);
+const n = 2;
+type e = (red, green);
+var a: array [1..3] of integer; b: array [-2..2] of integer; c: array ['a'..'c', 0..9] of integer;
+  d: array [e] of integer; f: array [boolean] of integer; g: array [5..6] of integer; i: integer; ch: char;
+begin
+  i := 1; ch := 'b';
+  a[3] := 1; a[i] := 2; a[n] := 3; a[i + 1] := a[i + 1] + 1;
+  b[-2] := 5; b[i] := 6; b[-i] := 7;
+  c['c', 4] := 8; c[ch, i] := 9;
+  d[green] := 10; f[true] := 11; g[i + 4] := 12;
+  writeln(a[1]:1, a[2]:2, a[3]:2, b[-2]:2, b[-1]:2, b[1]:2, c['c'][4]:2, c['b'][1]:2, d[green]:3, f[i = 1]:3, g[5]:3)
+end.
+`
+	if got := runGenerated(t, src); got != "2 4 1 5 7 6 8 9 10 11 12\n" {
+		t.Fatalf("got %q", got)
+	}
+	out, _ := Generate(parseSource(t, src), nil)
+	for _, want := range []string{"a[2] = 1", "a[i-1] = 2", "a[n-1] = 3", "b[0] = 5", "b[i+2] = 6", "c[2][4] = 8", "c[int(ch)-97][i] = 9", "WriteInt(a[0], 1)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %s in\n%s", want, out[strings.Index(out, "func main"):])
+		}
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
