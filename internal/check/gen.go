@@ -52,9 +52,11 @@ func Generate(p *ast.Program, opt *Options) (string, []Error) {
 	if len(g.problems) > 0 {
 		return g.file(), g.problems
 	}
-	src := g.file()
+	src, err := dropParens(g.file())
+	if err != nil {
+		return src, []Error{{Msg: "go/parser: " + err.Error()}}
+	}
 	if g.part != 0 {
-		var err error
 		src, err = runtime.Bundle(src, g.part)
 		if err != nil {
 			return src, []Error{{Msg: err.Error()}}

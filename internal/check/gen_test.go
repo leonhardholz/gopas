@@ -777,6 +777,21 @@ end.
 	}
 }
 
+// A pointer to a file has a type with a name, which has no methods in Go.
+func TestPointerToFile(t *testing.T) {
+	src := `program p(output);
+type f = text; ptr = ^f; r = record q: ptr end;
+var a: ptr; b: r; c: char;
+begin
+  new(a); b.q := a; rewrite(a^); writeln(a^, 'xy'); reset(b.q^);
+  read(a^, c); write(c, a^^); if not eoln(b.q^) then writeln
+end.
+`
+	if got := runGenerated(t, src); got != "xy\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
