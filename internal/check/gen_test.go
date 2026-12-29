@@ -1,6 +1,7 @@
 package check
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -1048,6 +1049,57 @@ end.
 		if b, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(b) != want {
 			t.Errorf("%s: got %q, %v", name, b, err)
 		}
+	}
+}
+
+// The files of a routine are closed when it ends, also by a goto, and
+// nothing remains of them when the program is killed.
+func TestLocalFiles(t *testing.T) {
+	src := `program p(input, output);
+label 9;
+type rec = record n: integer; a: array [1..2, boolean] of text; case b: boolean of false: (); true: (f: file of integer) end;
+var i: integer; g: text;
+procedure q(i: integer);
+var f: text; h: file of char; r: rec; c: char;
+begin
+  rewrite(f); writeln(f, i); reset(f); rewrite(h); write(h, 'x'); reset(h); read(h, c);
+  rewrite(r.a[1, true]); rewrite(r.a[2, false]); rewrite(r.f); write(r.f, i);
+  if i > 0 then q(i - 1) else goto 9
+end;
+begin
+  i := 0; rewrite(g); writeln(g, 'global');
+  9: i := i + 1; if i < 60 then q(3);
+  reset(g); while not eoln(g) do begin write(g^); get(g) end; writeln; readln
+end.
+`
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip(err)
+	}
+	tmp := t.TempDir()
+	cmd := exec.Command("sh", "-c", `ulimit -n 60 && exec "$0"`, buildGenerated(t, src))
+	cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var errs strings.Builder
+	cmd.Stderr = &errs
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	line, _ := bufio.NewReader(out).ReadString('\n')
+	cmd.Process.Kill()
+	cmd.Wait()
+	if line != "global\n" {
+		t.Fatalf("got %q, %s", line, &errs)
+	}
+	if left, err := os.ReadDir(tmp); err != nil || len(left) > 0 {
+		t.Errorf("%v remains, %v", left, err)
 	}
 }
 

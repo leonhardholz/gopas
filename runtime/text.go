@@ -10,8 +10,8 @@ import (
 	"syscall"
 )
 
-// store is the disk file behind a Pascal file. A local file is temporary and
-// removed by Cleanup. out is set only for a text file that writes to an
+// store is the disk file behind a Pascal file. A file without a name is
+// temporary, and tmp is set if it is still to be removed. out is set only for a text file that writes to an
 // external writer, such as standard output.
 type store struct {
 	f    *os.File
@@ -67,7 +67,9 @@ func openStore(s *store, name string, trunc bool, foreign string) *store {
 		}
 	} else {
 		f, err = os.CreateTemp("", "gopas-")
-		tmp = true
+		// A file that is open can be removed at once, except on Windows.
+		// Nothing remains then, however the program ends.
+		tmp = err == nil && os.Remove(f.Name()) != nil
 	}
 	if err != nil {
 		panic(err)
@@ -85,6 +87,18 @@ func Cleanup() {
 		s.close()
 	}
 	live = nil
+}
+
+// release closes s and forgets it. The file opened last is often the first
+// to be closed.
+func release(s *store) {
+	for i := len(live) - 1; i >= 0; i-- {
+		if live[i] == s {
+			live = append(live[:i], live[i+1:]...)
+			s.close()
+			return
+		}
+	}
 }
 
 func (s *store) close() {
@@ -139,6 +153,9 @@ func Input() Text {
 // FlushFirst makes t write what out holds before t waits for input, so that
 // a prompt written without a line marker is visible.
 func (t *Text) FlushFirst(out *Text) { t.prompt = out }
+
+// Close ends the use of a local file when its routine ends.
+func (t *Text) Close() { release(t.store) }
 
 // Bind records the external name of a program parameter.
 func (t *Text) Bind(name string) { t.name = name }

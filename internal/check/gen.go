@@ -472,8 +472,45 @@ func (g *gen) emitVars(defs []*ast.Decl) {
 			n := g.declName(name)
 			g.line("var %s %s", n, t)
 			g.trackLocal(name, n)
+			g.closeFiles(n, g.typ(d.Type))
 		}
 	}
+}
+
+// closeFiles closes the files in the local variable v when its routine ends.
+func (g *gen) closeFiles(v string, t Type) {
+	if isFile(t) {
+		g.line("defer %s.Close()", v)
+		return
+	}
+	if !containsFile(t) {
+		return
+	}
+	var walk func(v string, t Type)
+	walk = func(v string, t Type) {
+		switch t := t.(type) {
+		case *arrayType:
+			i := g.fresh()
+			g.line("for %s := range %s {", i, v)
+			g.ind++
+			walk(v+"["+i+"]", t.elem)
+			g.ind--
+			g.line("}")
+		case *recordType:
+			for _, f := range t.fields {
+				if containsFile(f.typ) {
+					walk(v+"."+g.goName(f.name), f.typ)
+				}
+			}
+		default:
+			g.line("%s.Close()", v)
+		}
+	}
+	g.line("defer func() {")
+	g.ind++
+	walk(v, t)
+	g.ind--
+	g.line("}()")
 }
 
 func (g *gen) declName(name string) string {

@@ -22,6 +22,9 @@ type File[T any] struct {
 	eof   bool
 }
 
+// Close ends the use of a local file when its routine ends.
+func (f *File[T]) Close() { release(f.store) }
+
 // Bind records the external name of a program parameter.
 func (f *File[T]) Bind(name string) { f.name = name }
 
