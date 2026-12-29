@@ -307,9 +307,8 @@ func expectBeforeInput(t *testing.T, first, want, body string) {
 	if string(got) != want {
 		t.Fatalf("%s: got %q", body, got)
 	}
-	if _, err := io.WriteString(stdin, "\n"); err != nil {
-		t.Fatal(err)
-	}
+	// A program that reads no more may have ended, so an error is fine here.
+	io.WriteString(stdin, "\n")
 	stdin.Close()
 	cmd.Wait()
 }
