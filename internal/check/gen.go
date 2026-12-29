@@ -101,8 +101,11 @@ type gen struct {
 	closure map[*obj]bool
 	fnGo    map[*obj]string
 	prog    *scope
-	level   map[string]string
-	top     bool
+	// shared is the program variables that a routine uses. The others can
+	// be locals of main.
+	shared map[*obj]bool
+	level  map[string]string
+	top    bool
 	// uses is the parameters and locals of the routines being generated.
 	// A read of one is recorded on the object, so a nested parameter is
 	// not a use of an outer variable with the same spelling.
@@ -206,7 +209,7 @@ func (g *gen) program(p *ast.Program) {
 	for _, d := range p.Vars {
 		g.goType(g.typ(d.Type))
 	}
-	g.emitVars(p.Vars)
+	locals := g.emitGlobals(p.Vars)
 	g.top = false
 	g.nameLifted(p.Routines)
 	g.emitLifted(p.Routines)
@@ -223,6 +226,12 @@ func (g *gen) program(p *ast.Program) {
 		if g.c.usedInput {
 			g.line("rtProgramInput.FlushFirst(rtProgramOutput)")
 		}
+	}
+	g.pushUses()
+	for _, o := range locals {
+		name := g.hoist(o.name)
+		g.line("var %s %s", name, g.goType(o.typ))
+		g.track(o, name)
 	}
 	g.bindFiles(p.Files)
 	g.finish(blk{labels: p.Labels, routines: p.Routines, body: p.Body})
@@ -405,6 +414,27 @@ func (g *gen) emitConsts(defs []*ast.ConstDef) {
 		}
 		g.line("const %s = %s", name, v)
 	}
+}
+
+// emitGlobals declares the program variables and returns those that main
+// declares itself. Go keeps a local in a register, but not a global. An array
+// or a record gains little, and a large one would only grow the stack.
+func (g *gen) emitGlobals(defs []*ast.Decl) (locals []*obj) {
+	for _, d := range defs {
+		t := g.goType(g.typ(d.Type))
+		for _, name := range d.Names {
+			var o *obj
+			if g.prog != nil {
+				o = g.prog.objs[name]
+			}
+			if o != nil && !g.shared[o] && simpleOrPointer(o.typ) {
+				locals = append(locals, o)
+				continue
+			}
+			g.line("var %s %s", g.hoist(name), t)
+		}
+	}
+	return locals
 }
 
 func (g *gen) emitVars(defs []*ast.Decl) {
@@ -653,6 +683,7 @@ func routineLabels(r ast.Routine) []string {
 // parent's variables stays a function variable.
 func (g *gen) classify(p *ast.Program) {
 	g.closure = map[*obj]bool{}
+	g.shared = map[*obj]bool{}
 	for _, r := range p.Routines {
 		if o := g.c.sigOf[r]; o != nil && o.block != nil {
 			g.prog = o.block
@@ -901,6 +932,9 @@ func (g *gen) noteName(routine *obj, e *ast.Name, info *routInfo) {
 	}
 	switch o.kind {
 	case kindVar:
+		if o.block == g.prog {
+			g.shared[o] = true
+		}
 		if g.captures(routine, o) {
 			g.closeForCapture(info, o)
 		}

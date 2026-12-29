@@ -710,6 +710,65 @@ end.
 	}
 }
 
+// A simple program variable that no routine uses is a local of main.
+func TestProgramVariableLocal(t *testing.T) {
+	src := `program p(output);
+label 9;
+type link = ^node; node = record v: integer; next: link end;
+var
+  i, sum, hidden, used, viavar, unread, inner: integer;
+  r: real;
+  head: link;
+  a: array [1..3] of integer;
+procedure add(var x: integer; hidden: integer);
+  procedure deep;
+  begin
+    inner := inner + 1;
+    if inner = 3 then goto 9
+  end;
+begin
+  used := used + 1;
+  x := x + hidden;
+  deep
+end;
+begin
+  sum := 0; hidden := 5; used := 0; viavar := 0; unread := 1; inner := 0;
+  r := 0.5;
+  new(head);
+  head^.v := 7;
+  for i := 1 to 3 do a[i] := i;
+  for i := 1 to 3 do sum := sum + a[i];
+  add(viavar, 2);
+  add(viavar, 3);
+  write(sum:1, hidden:2, used:2, viavar:2, head^.v:2, r:4:1);
+  add(viavar, 4);
+  write('bad');
+  9: writeln(viavar:2)
+end.
+`
+	out, errs := Generate(parseSource(t, src), nil)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	globals, main, ok := strings.Cut(out, "func main() {")
+	if !ok {
+		t.Fatal("no main")
+	}
+	for _, name := range []string{"i", "sum", "hidden", "viavar", "unread", "r", "head"} {
+		if !strings.Contains(main, "\tvar "+name+" ") || strings.Contains(globals, "\nvar "+name+" ") {
+			t.Errorf("%s is not a local of main", name)
+		}
+	}
+	for _, name := range []string{"used", "inner", "a"} {
+		if !strings.Contains(globals, "\nvar "+name+" ") {
+			t.Errorf("%s is not global", name)
+		}
+	}
+	if got := runGenerated(t, src); got != "6 5 2 5 7 0.5 9\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 // A goto out of a function takes effect wherever the function is called.
 func TestGotoOutOfExpression(t *testing.T) {
 	uses := []string{
