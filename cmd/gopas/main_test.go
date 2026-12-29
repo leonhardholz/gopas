@@ -244,3 +244,16 @@ func TestVet32Bit(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+// A label that is too large is one error each time, and nothing else.
+func TestLabelOutOfRange(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "p.pas")
+	src := "program p; label 10000, 1;\nbegin goto 10000; 1: end.\n"
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := translate(path, nil)
+	if err == nil || strings.Count(err.Error(), "205: label out of range") != 2 || strings.Contains(err.Error(), "syntax error") {
+		t.Fatal(err)
+	}
+}
