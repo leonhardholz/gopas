@@ -131,6 +131,14 @@ The Raspberry Pi figures are the median of seven runs on an otherwise idle syste
 
 `go test -count=1 -v -run 'TestWhetstone|TestDhrystone' ./cmd/gopas` repeats the gopas measurement. Run it on an idle machine. A laptop should be plugged in and cool.
 
+### Why Gopas is Faster
+
+Whetstone is mostly floating-point arithmetic, and there the two are close. Dhrystone also compares and copies text and calls many small procedures. The difference comes from these points, the largest first:
+
+- **Comparing packed arrays of char.** Free Pascal copies both arrays into short strings and compares those. gopas compares the arrays directly.
+- **Assigning string constants.** Free Pascal calls a general copy routine. In the translated program, the Go compiler copies the few bytes in place.
+- **Inlining.** The Go compiler inserts small procedures where they are called. Free Pascal calls them.
+
 ## Tests
 
 ```
