@@ -5,6 +5,9 @@ import "math"
 // AbsReal returns the absolute value of x.
 func AbsReal(x float64) float64 { return math.Abs(x) }
 
+// SqrReal returns x * x.
+func SqrReal(x float64) float64 { return x * x }
+
 // Round returns the nearest integer, with ties away from zero.
 func Round(x float64) int { return int(math.Round(x)) }
 

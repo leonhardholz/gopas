@@ -2391,14 +2391,11 @@ func (g *gen) predefFun(name string, args []ast.Expr) string {
 		return "rtAbsReal(" + g.asReal(args[0]) + ")"
 	case "sqr":
 		if len(args) == 1 && host(g.op(args[0]).typ) == integerType {
-			if g.opt.Overflow {
-				g.use(runtime.PartBase)
-				return fmt.Sprintf("rtMul(%s, %s, true)", one(), one())
-			}
-			return "(" + one() + " * " + one() + ")"
+			g.use(runtime.PartBase)
+			return fmt.Sprintf("rtSqrInt(%s, %t)", one(), g.opt.Overflow)
 		}
-		v := g.asReal(args[0])
-		return "(" + v + " * " + v + ")"
+		g.use(runtime.PartReal)
+		return "rtSqrReal(" + g.asReal(args[0]) + ")"
 	case "sin":
 		g.use(runtime.PartReal)
 		return "rtSin(" + g.asReal(args[0]) + ")"

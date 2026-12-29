@@ -217,6 +217,9 @@ func AbsInt(n int, check bool) int {
 	return n
 }
 
+// SqrInt returns n * n. When check is set, overflow panics.
+func SqrInt(n int, check bool) int { return Mul(n, n, check) }
+
 // StrLess reports whether a is lexicographically before b.
 // Both slices are Pascal strings of the same length.
 func StrLess(a, b []byte) bool {

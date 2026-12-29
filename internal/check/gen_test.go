@@ -364,6 +364,30 @@ end.
 	}
 }
 
+// The argument of sqr is evaluated once, so a function in it is called once.
+func TestSqrEvaluatesOnce(t *testing.T) {
+	src := `program p(output);
+var n: integer;
+function next: integer;
+begin
+  n := n + 1;
+  next := n
+end;
+begin
+  n := 2;
+  writeln(sqr(next):1, n:2);
+  writeln(sqr(next + 0.5):1:2, n:2)
+end.
+`
+	const want = "9 3\n20.25 4\n"
+	if got := runGenerated(t, src); got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+	if got, err := runOutput(t, src, &Options{Overflow: true}); err != nil || got != want {
+		t.Fatalf("with overflow check: got %q want %q, %v", got, want, err)
+	}
+}
+
 func TestFlushPartialLine(t *testing.T) {
 	src := `program p(output);
 begin
@@ -704,6 +728,12 @@ begin i := 4; pack(a, i, z) end.`,
 
 func runOpt(t *testing.T, src string, opt *Options) error {
 	t.Helper()
+	_, err := runOutput(t, src, opt)
+	return err
+}
+
+func runOutput(t *testing.T, src string, opt *Options) (string, error) {
+	t.Helper()
 	prog := parseSource(t, src)
 	out, errs := Generate(prog, opt)
 	if len(errs) > 0 {
@@ -721,9 +751,9 @@ func runOpt(t *testing.T, src string, opt *Options) error {
 	cmd.Dir = dir
 	got, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("%v\n%s", err, got)
+		return "", fmt.Errorf("%v\n%s", err, got)
 	}
-	return nil
+	return string(got), nil
 }
 
 func TestConstOverflow(t *testing.T) {
