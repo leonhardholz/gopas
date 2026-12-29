@@ -1690,7 +1690,12 @@ func step(name string, t Type, down bool) string {
 }
 
 func (g *gen) caseStmt(s *ast.Case) {
-	g.line("switch %s {", g.value(s.Expr))
+	v := g.value(s.Expr)
+	if op := g.op(s.Expr); host(op.typ) == charType && op.val != nil {
+		// A character constant is a rune in Go, the labels need not be.
+		v = "uint8(" + v + ")"
+	}
+	g.line("switch %s {", v)
 	for _, arm := range s.Arms {
 		labs := make([]string, len(arm.Labels))
 		for i, lab := range arm.Labels {

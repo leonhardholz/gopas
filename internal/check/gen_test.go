@@ -961,6 +961,20 @@ end.
 	}
 }
 
+func TestCaseOfConstant(t *testing.T) {
+	src := `program p(output);
+const c = 'a'; n = 2;
+begin
+  case c of '\', '''': writeln('no'); 'a': write('yes ') end;
+  case '\' of 'a': writeln('no'); '\': write('yes ') end;
+  case n of 1: writeln('no'); 2: writeln('yes') end
+end.
+`
+	if got := runGenerated(t, src); got != "yes yes yes\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
