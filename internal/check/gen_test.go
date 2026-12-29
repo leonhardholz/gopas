@@ -204,6 +204,105 @@ end.
 	}
 }
 
+// A conformant value parameter keeps its value, in whatever way the routine
+// changes the actual parameter.
+func TestConformantValueKept(t *testing.T) {
+	src := `program p(input, output);
+type t = array [1..2] of integer;
+  pt = ^t;
+  r = record v: t end;
+var x: t; y: r; g: pt; f: file of t;
+  z: packed array [1..2] of integer;
+procedure later; forward;
+procedure set9(var n: integer); begin n := 9 end;
+function next: integer; begin x[1] := 9; next := 0 end;
+procedure global(a: array [l..h: integer] of integer);
+begin x[1] := 9; write(a[1]:2) end;
+procedure byvar(a: array [l..h: integer] of integer; var b: array [m..n: integer] of integer);
+begin b[1] := 9; write(a[1]:2) end;
+procedure pointer(a: array [l..h: integer] of integer);
+begin g^[1] := 9; write(a[1]:2) end;
+procedure ownpointer(a: array [l..h: integer] of integer; q: pt);
+var c: pt;
+begin c := q; c^[1] := 9; write(a[1]:2) end;
+procedure opened(a: array [l..h: integer] of integer);
+begin with y do v[1] := 9; write(a[1]:2) end;
+procedure reads(a: array [l..h: integer] of integer);
+begin read(x[1]); write(a[1]:2) end;
+procedure unpacks(a: array [l..h: integer] of integer);
+begin unpack(z, x, 1); write(a[1]:2) end;
+procedure passes(a: array [l..h: integer] of integer);
+begin set9(x[1]); write(a[1]:2) end;
+procedure calls(a: array [l..h: integer] of integer; procedure q);
+begin q; write(a[1]:2) end;
+procedure forwards(a: array [l..h: integer] of integer);
+begin later; write(a[1]:2) end;
+procedure evaluates(a: array [l..h: integer] of integer);
+var n: integer;
+begin n := next; write(a[1]:2) end;
+procedure inner(a: array [l..h: integer] of integer);
+  procedure q; begin x[1] := 9 end;
+begin q; write(a[1]:2) end;
+procedure buffer(a: array [l..h: integer] of integer);
+begin get(f); write(a[1]:2) end;
+procedure later; begin x[1] := 9 end;
+begin
+  z[1] := 9; z[2] := 9; new(g);
+  x[1] := 1; global(x);
+  x[1] := 1; byvar(x, x);
+  g^[1] := 1; pointer(g^);
+  g^[1] := 1; ownpointer(g^, g);
+  y.v[1] := 1; opened(y.v);
+  x[1] := 1; reads(x);
+  x[1] := 1; unpacks(x);
+  x[1] := 1; passes(x);
+  x[1] := 1; calls(x, later);
+  x[1] := 1; forwards(x);
+  x[1] := 1; evaluates(x);
+  x[1] := 1; inner(x);
+  rewrite(f); f^[1] := 1; put(f); f^[1] := 9; put(f); reset(f);
+  buffer(f^)
+end.
+`
+	want := strings.Repeat(" 1", 13)
+	if got := runGeneratedInput(t, src, "9\n"); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+// A routine that changes only its own variables does not need a copy.
+func TestConformantNoCopy(t *testing.T) {
+	src := `program p(output);
+type t = array [1..3] of integer;
+var x: t;
+function double(n: integer): integer; begin double := 2 * n end;
+function sum(a: array [l..h: integer] of integer): integer;
+var i, s: integer;
+  own: t;
+  procedure add(n: integer); begin s := s + n end;
+begin
+  s := 0;
+  for i := l to h do begin own[1] := a[i]; add(double(own[1])) end;
+  writeln('sum');
+  sum := s
+end;
+begin
+  x[1] := 1; x[2] := 2; x[3] := 3;
+  writeln(sum(x):1)
+end.
+`
+	out, errs := Generate(parseSource(t, src), nil)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if !strings.Contains(out, "func sum(a *int, l int, h int)") {
+		t.Fatalf("the parameter is copied:\n%s", out)
+	}
+	if got := runGenerated(t, src); got != "sum\n12\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
