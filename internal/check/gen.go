@@ -91,7 +91,6 @@ type gen struct {
 	frames   []*labFrame
 	ready    []*labFrame
 	frameAt  int
-	active   []*labFrame
 	resName  map[*obj]string
 	problems []Error
 	// copyOf reports whether a conformant value parameter is copied.
@@ -127,6 +126,7 @@ type labFrame struct {
 	first  int
 	depth  int
 	labels map[int]bool
+	far    bool // a nested routine jumps to one of the labels
 }
 
 func (g *gen) errf(format string, args ...any) {
@@ -200,9 +200,6 @@ func (g *gen) program(p *ast.Program) {
 		g.line("var %s rtText", g.hoist("output"))
 		g.line("var rtProgramOutput *rtText")
 	}
-	if g.c.farGoto {
-		g.line("var _unwind *int")
-	}
 	g.top = true
 	g.emitConsts(p.Consts)
 	g.bindTypes(p.Types)
@@ -261,6 +258,11 @@ func (g *gen) finish(b blk) {
 		g.line("var %s int = %d", f.pc, f.first)
 	}
 	g.frames = append(g.frames, frames...)
+	if len(frames) > 0 && labeled(b.body) {
+		// Only labels of the block's own statement list can be reached
+		// from a nested routine, and that list has the first frame.
+		frames[0].far = jumpsInto(b.routines, b.labels)
+	}
 	savedReady, savedAt := g.ready, g.frameAt
 	g.ready, g.frameAt = frames, 0
 	g.emitRoutines(b.routines)
@@ -271,6 +273,76 @@ func (g *gen) finish(b blk) {
 	if b.result != nil {
 		g.line("return %s", g.resultVar(g.fn))
 	}
+}
+
+// jumpsInto reports that a routine, or one nested in it, has a goto to one of
+// labels. A routine that declares the same label hides it.
+func jumpsInto(routines []ast.Routine, labels []string) bool {
+	for _, r := range routines {
+		var own []string
+		var nested []ast.Routine
+		var body []ast.Stmt
+		switch r := r.(type) {
+		case *ast.Proc:
+			own, nested, body = r.Labels, r.Routines, r.Body
+		case *ast.Func:
+			own, nested, body = r.Labels, r.Routines, r.Body
+		}
+		var visible []string
+		for _, l := range labels {
+			if !hasLabel(own, l) {
+				visible = append(visible, l)
+			}
+		}
+		if len(visible) == 0 {
+			continue
+		}
+		if hasGoto(body, visible) || jumpsInto(nested, visible) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasLabel(labels []string, l string) bool {
+	for _, x := range labels {
+		if x == l {
+			return true
+		}
+	}
+	return false
+}
+
+func hasGoto(body []ast.Stmt, labels []string) bool {
+	for _, s := range body {
+		found := false
+		switch s := s.(type) {
+		case *ast.Goto:
+			found = hasLabel(labels, s.Label)
+		case *ast.Labeled:
+			found = hasGoto([]ast.Stmt{s.Stmt}, labels)
+		case *ast.Compound:
+			found = hasGoto(s.Body, labels)
+		case *ast.If:
+			found = hasGoto([]ast.Stmt{s.Then, s.Else}, labels)
+		case *ast.While:
+			found = hasGoto([]ast.Stmt{s.Body}, labels)
+		case *ast.Repeat:
+			found = hasGoto(s.Body, labels)
+		case *ast.For:
+			found = hasGoto([]ast.Stmt{s.Body}, labels)
+		case *ast.Case:
+			for _, arm := range s.Arms {
+				found = found || hasGoto([]ast.Stmt{arm.Stmt}, labels)
+			}
+		case *ast.With:
+			found = hasGoto([]ast.Stmt{s.Body}, labels)
+		}
+		if found {
+			return true
+		}
+	}
+	return false
 }
 
 // pushUses starts a routine's list of names Go requires to be read.
@@ -440,10 +512,8 @@ func (g *gen) funcBody(r ast.Routine) {
 		b = blk{labels: r.Labels, consts: r.Consts, types: r.Types, vars: r.Vars, routines: r.Routines, body: r.Body, result: result}
 	}
 	prevFn, prevDepth := g.fn, g.depth
-	prevActive := g.active
 	g.fn = o
 	g.depth++
-	g.active = nil
 	if g.closed(o) {
 		g.line("%s = func(%s)%s {", g.fnName(o), strings.Join(parts, ", "), res)
 	} else {
@@ -460,7 +530,6 @@ func (g *gen) funcBody(r ast.Routine) {
 	g.ind--
 	g.line("}")
 	g.fn, g.depth = prevFn, prevDepth
-	g.active = prevActive
 	if g.closed(o) {
 		// Assignment alone does not count as a use.
 		g.line("_ = %s", g.fnName(o))
@@ -1499,11 +1568,18 @@ func (g *gen) statements(body []ast.Stmt, labels []string) {
 	id, loop := f.pc, f.loop
 	prevLoop, prevPC := g.loop, g.pc
 	g.loop, g.pc = loop, id
-	g.active = append(g.active, f)
 	// The counter stays on the last label reached. A loop, or any other
 	// path that enters this list again, has to start at the first segment.
 	// A goto continues at the loop label below and does not pass this reset.
 	g.line("%s = %d", id, f.first)
+	if f.far {
+		// A jump from a nested routine ends this function early. It then
+		// runs again and continues at the label.
+		g.use(runtime.PartGoto)
+		g.line("for !func() (_done bool) {")
+		g.ind++
+		g.line("defer rtLand(&%s)", id)
+	}
 	g.line("%s:", loop)
 	g.line("for {")
 	g.ind++
@@ -1531,8 +1607,13 @@ func (g *gen) statements(body []ast.Stmt, labels []string) {
 	g.line("}")
 	g.ind--
 	g.line("}")
+	if f.far {
+		g.line("return true")
+		g.ind--
+		g.line("}() {")
+		g.line("}")
+	}
 	g.loop, g.pc = prevLoop, prevPC
-	g.active = g.active[:len(g.active)-1]
 	_ = labels
 }
 
@@ -1731,7 +1812,6 @@ func (g *gen) labeledStmt(s *ast.Labeled) {
 	}
 	g.n++
 	g.frames = append(g.frames, f)
-	g.active = append(g.active, f)
 	prevLoop, prevPC := g.loop, g.pc
 	g.loop, g.pc = f.loop, f.pc
 	g.line("var %s = %d", f.pc, n)
@@ -1744,7 +1824,6 @@ func (g *gen) labeledStmt(s *ast.Labeled) {
 	g.line("}")
 	g.line("_ = %s", f.pc)
 	g.loop, g.pc = prevLoop, prevPC
-	g.active = g.active[:len(g.active)-1]
 	g.frames = g.frames[:len(g.frames)-1]
 }
 
@@ -1765,41 +1844,13 @@ func (g *gen) gotoStmt(s *ast.Goto) {
 		g.errf("goto %s is not in a labeled block", s.Label)
 		return
 	}
-	g.line("%s = %d", target.pc, n)
 	if target.depth == g.depth {
+		g.line("%s = %d", target.pc, n)
 		g.line("continue %s", target.loop)
 		return
 	}
-	g.line("_unwind = &%s", target.pc)
-	g.ret()
-}
-
-func (g *gen) ret() {
-	if g.fn != nil && g.fn.kind == kindFunc {
-		g.line("return %s", g.resultVar(g.fn))
-		return
-	}
-	g.line("return")
-}
-
-func (g *gen) afterCall() {
-	if !g.c.farGoto {
-		return
-	}
-	for i := len(g.active) - 1; i >= 0; i-- {
-		f := g.active[i]
-		g.line("if _unwind == &%s {", f.pc)
-		g.ind++
-		g.line("_unwind = nil")
-		g.line("continue %s", f.loop)
-		g.ind--
-		g.line("}")
-	}
-	g.line("if _unwind != nil {")
-	g.ind++
-	g.ret()
-	g.ind--
-	g.line("}")
+	g.use(runtime.PartGoto)
+	g.line("rtJump(&%s, %d)", target.pc, n)
 }
 
 func (g *gen) resultVar(o *obj) string {
@@ -2047,7 +2098,6 @@ func (g *gen) callStmt(s *ast.Call) {
 		return
 	}
 	g.line("%s", g.call(o, s.Args))
-	g.afterCall()
 }
 
 func (g *gen) call(o *obj, args []ast.Expr) string {
@@ -2301,7 +2351,6 @@ func (g *gen) write(s *ast.Write) {
 			args = append(args, a.Value)
 		}
 		g.line("%s", g.call(o, args))
-		g.afterCall()
 		return
 	}
 	args := s.Args

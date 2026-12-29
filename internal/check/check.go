@@ -153,7 +153,6 @@ type checker struct {
 	waiting    map[string][]*pointerType
 	section    map[string]bool
 	gotos      []pendingGoto
-	farGoto    bool
 	hasInput   bool
 	hasOutput  bool
 	usedInput  bool

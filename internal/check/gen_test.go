@@ -570,6 +570,142 @@ end.
 	}
 }
 
+// A goto out of a function takes effect wherever the function is called.
+func TestGotoOutOfExpression(t *testing.T) {
+	uses := []string{
+		"n := f",
+		"n := 1 + f * 2",
+		"n := h(f)",
+		"p(f)",
+		"a[f] := 1",
+		"write(f)",
+		"write(1:f)",
+		"if (n = 0) and (f = 1) then n := 0",
+		"while f = 1 do n := 0",
+		"repeat n := 0 until f = 1",
+		"for n := f to 2 do a[1] := 0",
+		"for n := 1 to f do a[1] := 0",
+		"case f of 1: n := 0 end",
+	}
+	var b strings.Builder
+	b.WriteString(`program p(output);
+var a: array [1..2] of integer;
+function h(x: integer): integer;
+begin
+  h := x;
+  write('bad')
+end;
+procedure p(x: integer);
+begin
+  write('bad', x)
+end;
+`)
+	for i, use := range uses {
+		fmt.Fprintf(&b, `procedure t%d;
+label 1;
+var n: integer;
+function f: integer;
+begin
+  f := 1;
+  goto 1
+end;
+begin
+  n := 0;
+  %s;
+  write('bad');
+  1: write('.')
+end;
+`, i, use)
+	}
+	b.WriteString("begin\n")
+	for i := range uses {
+		fmt.Fprintf(&b, "  t%d;\n", i)
+	}
+	b.WriteString("  writeln\nend.\n")
+	want := strings.Repeat(".", len(uses)) + "\n"
+	if got := runGenerated(t, b.String()); got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+}
+
+// A goto passes through blocks that hold other labels, reaches the right
+// activation of a recursive routine, and can go back to an earlier label.
+func TestFarGotoTargets(t *testing.T) {
+	src := `program p(output);
+label 9, 3;
+var n: integer;
+function back: integer;
+begin
+  back := 0;
+  n := n + 1;
+  if n < 3 then goto 3
+end;
+procedure outer;
+label 5;
+  procedure jump(k: integer);
+  begin
+    if k = 1 then goto 5 else goto 9
+  end;
+begin
+  jump(1);
+  write('bad');
+  5: write('5');
+  jump(2);
+  write('bad')
+end;
+procedure rec(k: integer; procedure q);
+label 7;
+  procedure j;
+  begin
+    goto 7
+  end;
+begin
+  if k = 0 then q
+  else if k = 3 then rec(k - 1, j)
+  else rec(k - 1, q);
+  write('bad');
+  7: write('r', k:1)
+end;
+procedure none;
+begin
+end;
+begin
+  n := 0;
+  3: write(n:1);
+  n := n + back;
+  rec(3, none);
+  outer;
+  write('bad');
+  9: writeln('9')
+end.
+`
+	if got := runGenerated(t, src); got != "012r359\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// A run-time error is not mistaken for a goto.
+func TestErrorPassesLabel(t *testing.T) {
+	src := `program p(output);
+label 9;
+var a: array [1..2] of integer; n: integer;
+procedure q;
+begin
+  if n = 0 then goto 9;
+  a[n] := 1
+end;
+begin
+  n := 7;
+  q;
+  9: writeln('bad')
+end.
+`
+	out, err := runOutput(t, src, nil)
+	if err == nil || !strings.Contains(err.Error(), "index out of range") || strings.Contains(err.Error(), "bad") {
+		t.Fatalf("got %q, %v", out, err)
+	}
+}
+
 func TestLoopRestartsAfterGoto(t *testing.T) {
 	// A goto to a label in a loop body must not decide where the next
 	// pass starts. The P5 compiler does this in new and dispose:

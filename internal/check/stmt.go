@@ -1211,9 +1211,6 @@ func (c *checker) resolveGoto(g pendingGoto) {
 		return
 	}
 	if site == home.top && encloses(home, g.block) {
-		if home != g.block {
-			c.farGoto = true
-		}
 		return
 	}
 	c.errorf(ErrGoto, g.name)

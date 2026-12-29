@@ -97,7 +97,7 @@ The defaults are short-circuit `and` and `or`, no overflow check, no range check
 
 ## Translation
 
-`integer` is a Go `int`, `real` is `float64`, `char` is a byte, and `boolean` is `bool`. An array is a Go array. A set is a bit vector of the ordinals 0 through 255. A nested routine is a Go function, or a closure when it uses an enclosing variable. The runtime is copied into the generated program. `input` and `output` are standard input and standard output.
+`integer` is a Go `int`, `real` is `float64`, `char` is a byte, and `boolean` is `bool`. An array is a Go array. A set is a bit vector of the ordinals 0 through 255. A nested routine is a Go function, or a closure when it uses an enclosing variable. A `goto` out of a routine is a Go panic that the block with the label recovers. The runtime is copied into the generated program. `input` and `output` are standard input and standard output.
 
 ## What the translation does not carry out
 
