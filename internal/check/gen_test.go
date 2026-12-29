@@ -1191,6 +1191,18 @@ end.
 	}
 }
 
+func TestWriteWithoutValue(t *testing.T) {
+	for stmt, code := range map[string]Code{
+		"write(f)": ErrWriteValue, "write(output)": ErrWriteValue, "write(g)": ErrWriteValue,
+		"writeln(f)": 0, "writeln": 0, "write(f, 1)": 0,
+	} {
+		errs := Check(parseSource(t, "program p(output); var f: text; g: file of char; begin rewrite(f); "+stmt+" end.\n"))
+		if code == 0 && len(errs) > 0 || code != 0 && (len(errs) != 1 || errs[0].Code != code || errs[0].Col != 68) {
+			t.Errorf("%s: %v", stmt, errs)
+		}
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

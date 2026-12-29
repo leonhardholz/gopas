@@ -389,8 +389,8 @@ func (c *checker) write(s *ast.Write) {
 		file = operand{typ: textFile}
 	}
 	if _, text := file.typ.(textType); text {
-		if s.Ln && len(args) == 0 {
-			return
+		if !s.Ln && len(args) == 0 {
+			c.errorf(ErrWriteValue)
 		}
 		for _, a := range args {
 			c.writeArg(a, true)
