@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 
 	"github.com/leonhardholz/gopas/internal/ast"
 	"github.com/leonhardholz/gopas/internal/check"
@@ -211,12 +212,14 @@ func afterBreak(line, col int, src []byte) (int, int) {
 		line--
 		text = strings.TrimRight(lines[line-1], "\r")
 		if text != "" {
-			return line, len(text)
+			return line, utf8.RuneCountInString(text)
 		}
 	}
 	return 1, 1
 }
 
+// caret returns the line with spaces for its tabs, and a mark below the
+// character in column col. A byte that is not UTF-8 is a character, too.
 func caret(line string, col int) (shown, mark string) {
 	if col < 1 {
 		col = 1
@@ -224,20 +227,24 @@ func caret(line string, col int) (shown, mark string) {
 	var b strings.Builder
 	markAt := 0
 	seen := false
-	for i := 0; i < len(line); i++ {
-		if i == col-1 {
-			markAt = b.Len()
+	at := 0
+	for len(line) > 0 {
+		if col--; col == 0 {
+			markAt = at
 			seen = true
 		}
-		if line[i] == '\t' {
-			n := 8 - b.Len()%8
-			b.WriteString(strings.Repeat(" ", n))
-			continue
+		_, size := utf8.DecodeRuneInString(line)
+		text, n := line[:size], 1
+		if text == "\t" {
+			n = 8 - at%8
+			text = strings.Repeat(" ", n)
 		}
-		b.WriteByte(line[i])
+		b.WriteString(text)
+		at += n
+		line = line[size:]
 	}
 	if !seen {
-		markAt = b.Len()
+		markAt = at
 	}
 	return b.String(), strings.Repeat(" ", markAt) + "^"
 }

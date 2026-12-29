@@ -215,3 +215,19 @@ func writePascal(t *testing.T, src string) string {
 	}
 	return path
 }
+
+// The mark is below the character, also after a tab or an umlaut.
+func TestCaret(t *testing.T) {
+	for _, tc := range []struct {
+		line, shown string
+		col, mark   int
+	}{
+		{"abc", "abc", 2, 1}, {"\tab", "        ab", 2, 8}, {"ü\tx", "ü       x", 3, 8},
+		{"{ üü } x", "{ üü } x", 8, 7}, {"\xfc x", "\xfc x", 3, 2}, {"ü", "ü", 9, 1}, {"", "", 1, 0},
+	} {
+		shown, mark := caret(tc.line, tc.col)
+		if shown != tc.shown || mark != strings.Repeat(" ", tc.mark)+"^" {
+			t.Errorf("caret(%q, %d) = %q, %q", tc.line, tc.col, shown, mark)
+		}
+	}
+}
