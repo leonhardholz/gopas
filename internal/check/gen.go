@@ -2305,8 +2305,8 @@ func (g *gen) value(e ast.Expr) string {
 		}
 		if e.Op == "-" {
 			// The smallest integer has no negative, which Go rejects.
-			v := g.op(e.X).val
-			if host(g.op(e.X).typ) == integerType && (g.opt.Overflow || knownInt(v) && g.op(e).val == nil) {
+			v, neg := g.op(e.X).val, g.op(e).val
+			if host(g.op(e.X).typ) == integerType && (g.opt.Overflow || knownInt(v) && (neg == nil || in32(v) && !in32(neg))) {
 				g.use(runtime.PartBase)
 				return fmt.Sprintf("rtSub(0, %s, %t)", x, g.opt.Overflow)
 			}
@@ -2464,11 +2464,21 @@ func (g *gen) goConst(e ast.Expr) bool {
 }
 
 // constOverflow reports that both operands are known integers and the
-// operation does not fit in -maxint..maxint. The call is not a Go constant,
-// so the host compiler does not reject it.
+// operation may not fit in the integer type. The call is not a Go constant,
+// so the host compiler does not reject it. The program can be built for a
+// machine with 32 bits, where maxint has another value than here.
 func (g *gen) constOverflow(op string, left, right ast.Expr) bool {
-	return intOp(op, g.op(left).val, g.op(right).val) == nil &&
-		knownInt(g.op(left).val) && knownInt(g.op(right).val)
+	l, r := g.op(left).val, g.op(right).val
+	if !knownInt(l) || !knownInt(r) {
+		return false
+	}
+	v := intOp(op, l, r)
+	return v == nil || !in32(v) || !in32(l) || !in32(r)
+}
+
+// in32 reports that v is an integer on every machine.
+func in32(v *value) bool {
+	return v.n >= math.MinInt32 && v.n <= math.MaxInt32
 }
 
 func knownInt(v *value) bool {

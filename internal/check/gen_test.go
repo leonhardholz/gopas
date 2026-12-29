@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"go/build"
 	"io"
 	"os"
 	"os/exec"
@@ -1146,6 +1147,47 @@ end.
 		if b, err := os.ReadFile(filepath.Join(dir, "g")); err != nil || string(b) != "kept\n" {
 			t.Errorf("%s: g has %q, %v", body, b, err)
 		}
+	}
+}
+
+// A constant expression follows the integer size of the machine that the
+// program is built for, as one with variables does.
+func TestConstantsOn32Bit(t *testing.T) {
+	src := `program p(output);
+const n = 70000; big = maxint;
+var i, one: integer;
+procedure same(a, b: integer); begin write(a = b) end;
+begin
+  one := 1;
+  i := n; same(n * n, i * n);
+  i := 1000000; same(1000000 * 1000000, i * 1000000);
+  same(maxint + 1, big + one); same(-maxint - 2, -big - one - 1); same(-(-maxint - 1), -(-big - one));
+  i := -2147483647; same(-(-2147483647 - 1), -(i - 1));
+  same(maxint div 1000 * 2000, big div (1000 * one) * 2000);
+  same(-2147483648, -2147483647 - one);
+  writeln
+end.
+`
+	want := strings.Repeat(" TRUE", 8) + "\n"
+	if got := runGenerated(t, src); got != want {
+		t.Fatalf("got %q", got)
+	}
+	arch := map[string]string{"arm64": "arm", "amd64": "386"}[build.Default.GOARCH]
+	if arch == "" {
+		t.Skip("no 32-bit version of this machine")
+	}
+	cmd := exec.Command("go", "build", "-o", "p32", ".")
+	cmd.Dir = translate(t, src, nil)
+	cmd.Env = append(os.Environ(), "GOARCH="+arch)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	out, err := exec.Command(filepath.Join(cmd.Dir, "p32")).CombinedOutput()
+	if _, ok := err.(*exec.ExitError); err != nil && !ok {
+		t.Skip("cannot run a 32-bit program: ", err)
+	}
+	if err != nil || string(out) != want {
+		t.Fatalf("got %q, %v", out, err)
 	}
 }
 
