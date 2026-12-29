@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -212,6 +213,52 @@ func TestTextPut(t *testing.T) {
 		}
 	}()
 	f.Put()
+}
+
+// A file without write permission can be read. A write to it stops.
+func TestReadOnlyFile(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can write to every file")
+	}
+	defer Cleanup()
+	dir := t.TempDir()
+	text, nums := filepath.Join(dir, "text"), filepath.Join(dir, "nums")
+	if err := os.WriteFile(text, []byte("ab\n"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	var w File[int]
+	w.Bind(nums)
+	w.Rewrite()
+	w.Write(42)
+	Cleanup()
+	if err := os.Chmod(nums, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	var f Text
+	f.Bind(text)
+	var g File[int]
+	g.Bind(nums)
+	for i := 0; i < 2; i++ {
+		f.Reset()
+		g.Reset()
+		if c, n := *f.Cur(), g.Read(); c != 'a' || n != 42 {
+			t.Fatalf("got %q and %d", c, n)
+		}
+	}
+	for name, fn := range map[string]func(){
+		"rewrite": f.Rewrite,
+		"write":   func() { f.WriteStr("x", -1) },
+		"typed":   g.Rewrite,
+	} {
+		func() {
+			defer func() {
+				if s, _ := recover().(string); !strings.Contains(s, "read-only") {
+					t.Errorf("%s: got %q", name, s)
+				}
+			}()
+			fn()
+		}()
+	}
 }
 
 func TestTextLines(t *testing.T) {

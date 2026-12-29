@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // store is the disk file behind a Pascal file. A local file is temporary and
@@ -18,6 +19,7 @@ type store struct {
 	tmp  bool
 	own  bool
 	done bool
+	ro   bool // the disk file can only be read
 }
 
 func remember(s *store) {
@@ -31,6 +33,10 @@ func openStore(s *store, name string, trunc bool, foreign string) *store {
 	if s != nil && s.f != nil {
 		if !s.own && foreign != "" {
 			panic(foreign)
+		}
+		if s.ro {
+			// Only a write opens a file again.
+			panic("write to " + name + ": the file is read-only")
 		}
 		if trunc {
 			if err := s.f.Truncate(0); err != nil {
@@ -47,6 +53,7 @@ func openStore(s *store, name string, trunc bool, foreign string) *store {
 		f   *os.File
 		err error
 		tmp bool
+		ro  bool
 	)
 	if name != "" {
 		flag := os.O_RDWR
@@ -54,6 +61,10 @@ func openStore(s *store, name string, trunc bool, foreign string) *store {
 			flag |= os.O_CREATE | os.O_TRUNC
 		}
 		f, err = os.OpenFile(name, flag, 0o644)
+		if !trunc && (errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EROFS)) {
+			ro = true
+			f, err = os.Open(name)
+		}
 	} else {
 		f, err = os.CreateTemp("", "gopas-")
 		tmp = true
@@ -61,7 +72,7 @@ func openStore(s *store, name string, trunc bool, foreign string) *store {
 	if err != nil {
 		panic(err)
 	}
-	s = &store{f: f, bw: bufio.NewWriter(f), tmp: tmp, own: true}
+	s = &store{f: f, bw: bufio.NewWriter(f), tmp: tmp, own: true, ro: ro}
 	remember(s)
 	return s
 }
