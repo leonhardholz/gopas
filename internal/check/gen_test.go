@@ -727,6 +727,29 @@ begin i := 9; rewrite(f); write(f, 'x'); write('before '); ` + body + "; 1: end.
 	}
 }
 
+// Constants are calculated with the precision of variables.
+func TestRealConstants(t *testing.T) {
+	src := `program p(output);
+const a = 0.1; b = 0.2; n = 3; big = 1e200;
+var x, y, z: real;
+begin
+  x := a; y := b;
+  write(a + b = x + y, 0.1 + 0.2 = x + 0.2, 0.2 + 0.1 = a + y, (a + b) + n = x + y + 3);
+  z := 0.1 + 0.2; write(z = x + y, x = 0.1, n * a = x * 3, -a * (1 + 2) = -x * 3);
+  writeln(a + b = 0.3, 0.1 = 0.10000000000000001, big * big > 1e300, -1 - 0.5:5:1, ord('a') * 0.5:5:1)
+end.
+`
+	want := strings.Repeat(" TRUE", 8) + "FALSE TRUE TRUE -1.5 48.5\n"
+	if got := runGenerated(t, src); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	src = "program p(output); var x: real; begin x := 2; x := 0.5 * x + 1.5; writeln(x:1:1) end.\n"
+	out, errs := Generate(parseSource(t, src), nil)
+	if len(errs) > 0 || strings.Contains(out, "rtReal(") {
+		t.Fatalf("%v\n%s", errs, out)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

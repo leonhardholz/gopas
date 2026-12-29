@@ -2272,6 +2272,11 @@ func (g *gen) binary(e *ast.Binary) string {
 		side = g.asReal
 	}
 	l, r := side(e.Left), side(e.Right)
+	if e.Op != "/" && (host(lt) == realType || host(rt) == realType) && g.goConst(e.Left) && g.goConst(e.Right) {
+		// Go would calculate with the exact values. A variable is rounded.
+		g.use(runtime.PartBase)
+		l = "rtReal(" + l + ")"
+	}
 	switch e.Op {
 	case "and":
 		return g.boolOp("&&", l, r)
@@ -2310,6 +2315,36 @@ func (g *gen) binary(e *ast.Binary) string {
 	default:
 		g.errf("unknown operator %s", e.Op)
 		return "false"
+	}
+}
+
+// goConst reports that the Go code of the number e can be a Go constant.
+func (g *gen) goConst(e ast.Expr) bool {
+	switch e := e.(type) {
+	case *ast.Paren:
+		return g.goConst(e.X)
+	case *ast.Unary:
+		return g.goConst(e.X)
+	case *ast.Int, *ast.Real, *ast.Str:
+		return true
+	case *ast.Name:
+		o := g.op(e).obj
+		return o != nil && o.kind == kindConst || g.op(e).val != nil
+	case *ast.Binary:
+		// One on reals has a call in it.
+		return host(g.op(e).typ) == integerType && g.goConst(e.Left) && g.goConst(e.Right)
+	case *ast.CallExpr:
+		if g.c.callOf[e] != nil {
+			return false
+		}
+		for _, a := range e.Args {
+			if !g.goConst(a) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
 	}
 }
 

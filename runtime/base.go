@@ -225,6 +225,10 @@ func Mod(a, b int) int {
 	return r
 }
 
+// Real returns x. The result is not a Go constant, so what is calculated with
+// it is rounded like the value of a variable.
+func Real(x float64) float64 { return x }
+
 // Quo returns a/b. Division by zero panics.
 func Quo(a, b float64) float64 {
 	if b == 0 {
