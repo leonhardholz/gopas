@@ -253,6 +253,12 @@ func (t *Text) prepare() {
 		t.implicit = false
 		return
 	}
+	if b == '\r' {
+		// A file from Windows ends a line with two characters.
+		if next, err := t.br.Peek(1); err == nil && next[0] == '\n' {
+			b, _ = t.br.ReadByte()
+		}
+	}
 	t.saw = true
 	t.endedNL = b == '\n'
 	t.eof = false

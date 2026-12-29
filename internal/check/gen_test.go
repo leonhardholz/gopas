@@ -477,6 +477,25 @@ begin q; writeln end.
 	}
 }
 
+// A line can end as on Windows. A carriage return alone is a character.
+func TestWindowsLineEnd(t *testing.T) {
+	src := `program p(input, output);
+var n: integer; c: char; f: text;
+begin
+  while not eoln do begin read(n); write(n:1, ' ') end;
+  readln;
+  read(n); readln; write(n:1, ' ');
+  while not eoln do begin read(c); write(ord(c):1, ' ') end;
+  readln;
+  rewrite(f); write(f, 'x', chr(13)); writeln(f); reset(f);
+  read(f, c); writeln(c, eoln(f), eof)
+end.
+`
+	if got := runGeneratedInput(t, src, "1 2\r\n3\r\na\rb\r\n"); got != "1 2 3 97 13 98 x TRUE TRUE\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
