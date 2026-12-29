@@ -6,8 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestTranslateHello(t *testing.T) {
@@ -141,6 +144,65 @@ begin z := 0; z := 1 div z end.
 	}
 	if strings.Contains(out.String(), "exit status") {
 		t.Fatalf("output of the go command:\n%s", out.String())
+	}
+}
+
+// TestRunSignal ends gopas while the program loops. The program has to end
+// too, and the temporary module has to go.
+func TestRunSignal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no signals between processes")
+	}
+	path := writePascal(t, `program t(res);
+var res: text;
+begin rewrite(res); while true do end.
+`)
+	bin := filepath.Join(t.TempDir(), "gopas")
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	dir, tmp := t.TempDir(), t.TempDir()
+	cmd := exec.Command(bin, path)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOTMPDIR="+tmp)
+	// Wait returns when the program has closed this pipe as well.
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; ; i++ {
+		if _, err := os.Stat(filepath.Join(dir, "res")); err == nil {
+			break
+		}
+		if i == 1200 {
+			cmd.Process.Kill()
+			t.Fatal("the program did not start")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		cmd.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the program is still running")
+	}
+	if code := cmd.ProcessState.ExitCode(); code != 128+int(syscall.SIGTERM) {
+		t.Errorf("exit status %d\n%s", code, out.String())
+	}
+	left, err := os.ReadDir(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 0 {
+		t.Errorf("%s is left", left[0].Name())
 	}
 }
 

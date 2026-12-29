@@ -2,16 +2,19 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/leonhardholz/gopas/internal/ast"
 	"github.com/leonhardholz/gopas/internal/check"
@@ -249,6 +252,8 @@ func emit(src, path string, stdout io.Writer) error {
 // execute runs the program in the current directory, so its files are there.
 // go run would start it in the directory of the temporary module.
 func execute(src string, io stdio) error {
+	sigs := catch()
+	defer signal.Stop(sigs)
 	dir, err := writeModule(src)
 	if err != nil {
 		return err
@@ -256,17 +261,61 @@ func execute(src string, io stdio) error {
 	defer os.RemoveAll(dir)
 	// Windows runs only a file with this extension.
 	bin := filepath.Join(dir, "program.exe")
-	if err := compile(dir, bin); err != nil {
+	if err := compile(dir, bin, sigs); err != nil {
 		return err
 	}
 	cmd := exec.Command(bin)
 	cmd.Stdin = io.in
 	cmd.Stdout = io.out
 	cmd.Stderr = io.errOut
-	err = cmd.Run()
+	err = runChild(cmd, sigs)
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		return exitStatus{code: exit.ExitCode()}
+	}
+	return err
+}
+
+// catch receives the signals that end gopas, so it can end its child and
+// remove the temporary module first. A signal that is ignored, as under
+// nohup, stays ignored.
+func catch() chan os.Signal {
+	sigs := make(chan os.Signal, 1)
+	for _, s := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
+		if !signal.Ignored(s) {
+			signal.Notify(sigs, s)
+		}
+	}
+	return sigs
+}
+
+// runChild runs cmd and passes on every signal that arrives meanwhile. When
+// a signal ends cmd, the error is the exitStatus that a shell reports.
+func runChild(cmd *exec.Cmd, sigs <-chan os.Signal) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			select {
+			case s := <-sigs:
+				if cmd.Process.Signal(s) != nil {
+					// Windows can only kill a process.
+					cmd.Process.Kill()
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+	err := cmd.Wait()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			return exitStatus{code: 128 + int(ws.Signal())}
+		}
 	}
 	return err
 }
@@ -278,21 +327,31 @@ func build(src, path string) error {
 	if err != nil {
 		return err
 	}
+	sigs := catch()
+	defer signal.Stop(sigs)
 	dir, err := writeModule(src)
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	return compile(dir, abs)
+	return compile(dir, abs, sigs)
 }
 
 // compile builds the module in dir as the executable bin.
-func compile(dir, bin string) error {
+func compile(dir, bin string, sigs <-chan os.Signal) error {
 	cmd := exec.Command("go", "build", "-o", bin, ".")
 	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		msg := strings.TrimSpace(string(out))
+	// A signal can end the go command before it removes its own files. Here
+	// they go with the module.
+	cmd.Env = append(os.Environ(), "GOTMPDIR="+dir)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := runChild(cmd, sigs); err != nil {
+		var status exitStatus
+		if errors.As(err, &status) {
+			return err
+		}
+		msg := strings.TrimSpace(out.String())
 		if msg == "" {
 			return err
 		}
