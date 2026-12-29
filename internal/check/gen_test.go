@@ -621,6 +621,32 @@ end.
 	}
 }
 
+// A program can have procedures of its own named read and write.
+func TestOwnReadAndWrite(t *testing.T) {
+	src := `program p(output);
+var g: integer;
+procedure read(var a: integer); begin a := 7 end;
+procedure readln(var a: integer; b: integer); begin a := a + b end;
+procedure outer;
+var n: integer;
+  procedure read(c: char; i: integer); begin n := n + i; writeln(c, n:2) end;
+  procedure write(i: integer); begin n := n - i end;
+  procedure both; begin write(1); read('x', 2) end;
+begin n := 2; both end;
+procedure write(a: integer); begin writeln('w', a:2) end;
+begin
+  read(g); writeln(g:1); readln(g, 4); writeln(g:1); outer; write(g)
+end.
+`
+	if got := runGenerated(t, src); got != "7\n11\nx 3\nw11\n" {
+		t.Fatalf("got %q", got)
+	}
+	src = "program p(input, output); begin read(4) end.\n"
+	if _, errs := Generate(parseSource(t, src), nil); len(errs) != 1 || errs[0].Code != ErrReadVar {
+		t.Fatal(errs)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

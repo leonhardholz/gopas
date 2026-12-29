@@ -789,6 +789,7 @@ func (g *gen) scanStmt(o *obj, s ast.Stmt, labels []string, info *routInfo) {
 		g.scanExpr(o, s.Left, info)
 		g.scanExpr(o, s.Value, info)
 	case *ast.Read:
+		g.noteRoutine(g.c.callOf[s], info)
 		for _, v := range s.Vars {
 			g.scanExpr(o, v, info)
 		}
@@ -798,6 +799,7 @@ func (g *gen) scanStmt(o *obj, s ast.Stmt, labels []string, info *routInfo) {
 			g.scanExpr(o, a, info)
 		}
 	case *ast.Write:
+		g.noteRoutine(g.c.callOf[s], info)
 		for _, a := range s.Args {
 			g.scanExpr(o, a.Value, info)
 			g.scanExpr(o, a.Width, info)
@@ -1909,6 +1911,10 @@ func (g *gen) indexOff(index Type, e ast.Expr) string {
 }
 
 func (g *gen) read(s *ast.Read) {
+	if o := g.c.callOf[s]; o != nil {
+		g.line("%s", g.call(o, s.Vars))
+		return
+	}
 	vars := s.Vars
 	file := "rtProgramInput"
 	text := true

@@ -273,9 +273,8 @@ func (c *checker) read(s *ast.Read) {
 		return
 	}
 	if o.predef == "" {
-		args := make([]ast.Expr, len(s.Vars))
-		copy(args, s.Vars)
-		c.callObj(o, args, true)
+		c.noteCall(s, o)
+		c.callObj(o, s.Vars, true)
 		return
 	}
 	vars := s.Vars

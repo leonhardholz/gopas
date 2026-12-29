@@ -749,7 +749,11 @@ Assign <- &{ return recovering(c), nil } left:Variable _ ":=" _ &{ return twoPla
 
 Call <- name:Ident args:Actual? {
 	n := name.(string)
-	if args != nil && (n == "read" || n == "readln" || n == "write" || n == "writeln") {
+	if args != nil && (n == "read" || n == "readln") {
+		// The program can have a procedure of its own with this name.
+		return pin(c.pos.line, c.pos.col, &ast.Read{Ln: n == "readln", Vars: argsOf(args)}), nil
+	}
+	if args != nil && (n == "write" || n == "writeln") {
 		return nil, errors.New("invalid parameter list")
 	}
 	return pin(c.pos.line, c.pos.col, &ast.Call{Name: n, Args: argsOf(args)}), nil

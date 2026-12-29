@@ -670,7 +670,12 @@ func TestReadWrite(t *testing.T) {
 	if !reflect.DeepEqual(prog.Body, want) {
 		t.Fatalf("body: %#v", prog.Body)
 	}
-	reject(t, "program p(output);\nvar i: integer;\nbegin\n read(1)\nend.")
+	// The program can have a read of its own, so the checker rejects a value.
+	prog = parseSource(t, "program p(output);\nbegin\n read(1)\nend.")
+	if want := []ast.Stmt{&ast.Read{Vars: []ast.Expr{&ast.Int{Text: "1"}}}}; !reflect.DeepEqual(prog.Body, want) {
+		t.Fatalf("body: %#v", prog.Body)
+	}
+	reject(t, "program p(output);\nbegin\n read()\nend.")
 	reject(t, "program p(output);\nbegin\n writeln()\nend.")
 }
 

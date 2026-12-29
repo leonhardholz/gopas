@@ -102,6 +102,9 @@ func (w confine) stmt(s ast.Stmt) bool {
 	case *ast.Call:
 		return w.call(w.g.c.callOf[s], s.Args)
 	case *ast.Read:
+		if o := w.g.c.callOf[s]; o != nil {
+			return w.call(o, s.Vars)
+		}
 		for i, v := range s.Vars {
 			if i == 0 && w.text(v) {
 				continue
