@@ -2,7 +2,9 @@ package syntax
 
 import (
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/leonhardholz/gopas/internal/ast"
 )
@@ -813,4 +815,22 @@ func parseSource(t *testing.T, src string) *ast.Program {
 		t.Fatalf("got %T, want *ast.Program", got)
 	}
 	return prog
+}
+
+// The time for an error message does not double with each level.
+func TestErrorInNestedStatements(t *testing.T) {
+	src := "program p; begin " + strings.Repeat("begin ", 60) + "x := := 1 " + strings.Repeat("end; ", 60) + "end.\n"
+	done := make(chan error, 1)
+	go func() {
+		_, err := Parse("p.pas", []byte(src))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("no error")
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("still reading")
+	}
 }

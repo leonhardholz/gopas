@@ -638,10 +638,16 @@ With <- "with"i ![A-Za-z0-9] _ first:Variable rest:(_ "," _ Variable)* _ "do"i !
 	return pin(c.pos.line, c.pos.col, &ast.With{Recs: exprs(first, rest), Body: asStmt(body)}), nil
 }
 
-Compound <- "begin"i ![A-Za-z0-9] _ body:Body _ "end"i ![A-Za-z0-9] {
-	return pin(c.pos.line, c.pos.col, &ast.Compound{Body: body.([]ast.Stmt)}), nil
-} / &{ return recovering(c), nil } "begin"i ![A-Za-z0-9] _ body:Body &{ return nextIsDot(), nil } {
-	return pin(c.pos.line, c.pos.col, &ast.Compound{Body: body.([]ast.Stmt), Open: true}), nil
+Compound <- "begin"i ![A-Za-z0-9] _ body:Body open:End {
+	return pin(c.pos.line, c.pos.col, &ast.Compound{Body: body.([]ast.Stmt), Open: open.(bool)}), nil
+}
+
+// The end of a compound statement. Its value is true when it is missing. The
+// choice is made here, so a syntax error does not read the body again.
+End <- _ "end"i ![A-Za-z0-9] {
+	return false, nil
+} / &{ return recovering(c) && nextIsDot(), nil } {
+	return true, nil
 }
 
 Body <- first:Stmt rest:(_ ";" _ Stmt)* {
