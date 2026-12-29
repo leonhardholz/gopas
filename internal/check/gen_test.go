@@ -647,6 +647,37 @@ end.
 	}
 }
 
+// A goto cannot lead into a branch of an if or case statement.
+func TestGotoIntoBranch(t *testing.T) {
+	for _, body := range []string{
+		"if i = 1 then\n goto 1 else 1: i := 2",
+		"if i = 1 then 1: i := 2 else\n goto 1",
+		"case i of 1:\n goto 1; 2: 1: i := 2 end",
+		"if i = 1 then 1: i := 2;\n goto 1",
+		"q; if i = 1 then 1: i := 2",
+	} {
+		src := "program p; label 1; var i: integer; procedure q; begin if i = 5 then\n goto 1 end; begin i := 1; " + body + " end.\n"
+		if !strings.HasPrefix(body, "q;") {
+			src = "program p; label 1; var i: integer; begin i := 1; " + body + " end.\n"
+		}
+		_, errs := Generate(parseSource(t, src), nil)
+		if len(errs) != 1 || errs[0].Code != ErrGoto || errs[0].Line != 2 || errs[0].Col != 2 {
+			t.Errorf("%s: got %v", body, errs)
+		}
+	}
+	src := `program p(output); label 1, 2, 3; var i: integer;
+begin
+  i := 0;
+  if i = 0 then 1: begin i := i + 1; if i < 3 then goto 1 end else goto 2;
+  case i of 3: 3: begin i := i + 1; if i < 6 then goto 3 end end;
+  2: writeln(i:1)
+end.
+`
+	if got := runGenerated(t, src); got != "6\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

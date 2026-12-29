@@ -76,8 +76,8 @@ func (c *checker) stmt(s ast.Stmt) {
 		c.loose(s.Name)
 	case *ast.If:
 		c.condition(s.Cond)
-		c.stmt(s.Then)
-		c.stmt(s.Else)
+		c.branch(s.Then)
+		c.branch(s.Else)
 	case *ast.While:
 		c.condition(s.Cond)
 		c.pushSeq()
@@ -218,8 +218,16 @@ func (c *checker) caseStmt(s *ast.Case) {
 				seen[v.n] = true
 			}
 		}
-		c.stmt(arm.Stmt)
+		c.branch(arm.Stmt)
 	}
+}
+
+// branch checks one alternative of a structured statement. No goto from
+// outside can lead into it.
+func (c *checker) branch(s ast.Stmt) {
+	c.pushSeq()
+	c.stmt(s)
+	c.seq = c.seq.parent
 }
 
 // varInBlock reports that o is a variable of the function or program block
