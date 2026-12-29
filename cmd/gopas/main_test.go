@@ -231,3 +231,16 @@ func TestCaret(t *testing.T) {
 		}
 	}
 }
+
+// gopas itself and the runtime have to build where an int has 32 bits.
+func TestVet32Bit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("compiles the standard library")
+	}
+	cmd := exec.Command("go", "vet", "./...")
+	cmd.Dir = filepath.Join("..", "..")
+	cmd.Env = append(os.Environ(), "GOARCH=386")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}

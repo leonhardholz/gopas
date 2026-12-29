@@ -96,7 +96,7 @@ func TestISO7185PAT(t *testing.T) {
 		t.Fatal(err)
 	}
 	prog := parseFile(t, filepath.Join(root, "testdata/p5/iso7185pat.pas"))
-	src, errs := Generate(prog, &Options{DisposeExpr: true})
+	src, errs := Generate(prog, nil)
 	if len(errs) > 0 {
 		t.Fatal(errs)
 	}
