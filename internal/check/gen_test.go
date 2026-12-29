@@ -459,6 +459,24 @@ end.
 	}
 }
 
+// A string constant is a Go variable, which Go requires to be used.
+func TestLocalStringConstant(t *testing.T) {
+	src := `program p(output);
+procedure q;
+const never = 'abc'; used = 'defg'; inner = 'hi';
+  procedure r; begin write(inner) end;
+begin write(used); r end;
+begin q; writeln end.
+`
+	if got := runGenerated(t, src); got != "defghi\n" {
+		t.Fatalf("got %q", got)
+	}
+	out, errs := Generate(parseSource(t, src), nil)
+	if len(errs) > 0 || !strings.Contains(out, "_ = never") || strings.Contains(out, "_ = used") {
+		t.Fatalf("%v\n%s", errs, out)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

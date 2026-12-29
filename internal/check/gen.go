@@ -382,6 +382,13 @@ func (g *gen) track(o *obj, name string) {
 	f.objs = append(f.objs, o)
 }
 
+// trackLocal tracks a declaration of the routine being written.
+func (g *gen) trackLocal(name, goName string) {
+	if !g.top && g.fn != nil && g.fn.inner != nil {
+		g.track(g.fn.inner.objs[name], goName)
+	}
+}
+
 // noteUse records a use of o. A plain assignment of the whole variable does not.
 func (g *gen) noteUse(o *obj) {
 	if o == nil {
@@ -417,6 +424,7 @@ func (g *gen) emitConsts(defs []*ast.ConstDef) {
 		// A string constant is an array, which Go cannot put in a const.
 		if _, ok := stringLen(g.op(d.Value).typ); ok {
 			g.line("var %s = %s", name, v)
+			g.trackLocal(d.Name, name)
 			continue
 		}
 		g.line("const %s = %s", name, v)
@@ -450,9 +458,7 @@ func (g *gen) emitVars(defs []*ast.Decl) {
 		for _, name := range d.Names {
 			n := g.declName(name)
 			g.line("var %s %s", n, t)
-			if !g.top && g.fn != nil && g.fn.inner != nil {
-				g.track(g.fn.inner.objs[name], n)
-			}
+			g.trackLocal(name, n)
 		}
 	}
 }
@@ -2194,6 +2200,7 @@ func (g *gen) valueName(e *ast.Name) string {
 	}
 	switch o.kind {
 	case kindConst:
+		g.noteUse(o)
 		if o.block == nil && o.name == "true" {
 			return "true"
 		}
