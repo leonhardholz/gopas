@@ -227,6 +227,7 @@ func (g *gen) program(p *ast.Program) {
 	g.ind++
 	g.use(runtime.PartStop)
 	g.line("defer rtStop()")
+	top := g.b.Len()
 	if g.c.usedInput {
 		g.line("%s = rtInput()", g.hoist("input"))
 		g.line("rtProgramInput = &%s", g.hoist("input"))
@@ -249,6 +250,13 @@ func (g *gen) program(p *ast.Program) {
 	g.finish(blk{labels: p.Labels, routines: p.Routines, body: p.Body})
 	g.ind--
 	g.line("}")
+	if g.part&(runtime.PartText|runtime.PartFile) != 0 {
+		// Only now it is known that there are files. rtStop ends the program,
+		// so it has to run after the files are closed.
+		text := g.b.String()
+		g.b.Reset()
+		g.b.WriteString(text[:top] + "\tdefer rtCleanup()\n" + text[top:])
+	}
 }
 
 type blk struct {

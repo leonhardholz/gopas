@@ -925,6 +925,17 @@ begin 0: ; 1: write(i:1, ' '); q; writeln('done') end.
 	}
 }
 
+// A string of the program can contain any Go code.
+func TestGoCodeInString(t *testing.T) {
+	src := `program p(output);
+procedure q; begin writeln('func main() { x'); writeln('defer rtStop()', '*/ /* " \') end;
+begin q end.
+`
+	if got := runGenerated(t, src); got != "func main() { x\ndefer rtStop()*/ /* \" \\\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

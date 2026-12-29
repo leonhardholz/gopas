@@ -17,7 +17,7 @@ import (
 // is this package's Text. prog calls those names directly and does not import
 // github.com/leonhardholz/gopas/runtime.
 func Bundle(prog string, part Part) (string, error) {
-	srcs, cleanup := sources(part)
+	srcs := sources(part)
 	if len(srcs) == 0 {
 		return prog, nil
 	}
@@ -45,11 +45,7 @@ func Bundle(prog string, part Part) (string, error) {
 		return "", err
 	}
 	// The program follows as it is, without its package clause.
-	out := buf.String() + "\n" + prog[fset.Position(user.Name.End()).Offset:]
-	if cleanup {
-		out = injectCleanup(out)
-	}
-	return out, nil
+	return buf.String() + "\n" + prog[fset.Position(user.Name.End()).Offset:], nil
 }
 
 // merge combines the runtime files into one package-main file.
@@ -86,24 +82,6 @@ func merge(files []*ast.File) *ast.File {
 	}
 	out.Decls = append(out.Decls, decls...)
 	return out
-}
-
-// injectCleanup removes temporary files when main returns. It comes after a
-// deferred rtStop, which ends the program and so has to run last.
-func injectCleanup(src string) string {
-	i := strings.Index(src, "func main()")
-	if i < 0 {
-		return src
-	}
-	j := strings.Index(src[i:], "{")
-	if j < 0 {
-		return src
-	}
-	j += i + 1
-	if stop := "\n\tdefer rtStop()"; strings.HasPrefix(src[j:], stop) {
-		j += len(stop)
-	}
-	return src[:j] + "\n\tdefer rtCleanup()\n" + src[j:]
 }
 
 // prefixNames renames package-level declarations to rtName and updates every
@@ -164,7 +142,7 @@ func (noImports) Import(name string) (*types.Package, error) {
 
 // Imports lists the package names that the runtime may import into a program.
 func Imports() []string {
-	srcs, _ := sources(^Part(0))
+	srcs := sources(^Part(0))
 	seen := map[string]bool{}
 	var out []string
 	for _, src := range srcs {

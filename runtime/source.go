@@ -37,7 +37,7 @@ var gotoSrc string
 //go:embed stop.go
 var stopSrc string
 
-func sources(part Part) (out []string, cleanup bool) {
+func sources(part Part) (out []string) {
 	if part&PartFile != 0 {
 		part |= PartText
 	}
@@ -52,7 +52,6 @@ func sources(part Part) (out []string, cleanup bool) {
 	}
 	if part&PartText != 0 {
 		out = append(out, textSrc)
-		cleanup = true
 	}
 	if part&PartFile != 0 {
 		out = append(out, fileSrc)
@@ -63,5 +62,5 @@ func sources(part Part) (out []string, cleanup bool) {
 	if part&PartStop != 0 {
 		out = append(out, stopSrc)
 	}
-	return out, cleanup
+	return out
 }

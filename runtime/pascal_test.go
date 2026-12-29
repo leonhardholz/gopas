@@ -35,7 +35,7 @@ func TestBundleParts(t *testing.T) {
 	if strings.Contains(text, "encoding/gob") || strings.Contains(text, "\"math\"") {
 		t.Fatal("text runtime includes an unused import")
 	}
-	if !strings.Contains(text, "func rtOutput()") || !strings.Contains(text, "defer rtCleanup()") {
+	if !strings.Contains(text, "func rtOutput()") || !strings.Contains(text, "func rtCleanup()") {
 		t.Fatal("text runtime is incomplete")
 	}
 	files, err := Bundle(prog, PartFile)
