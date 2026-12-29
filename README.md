@@ -83,3 +83,7 @@ The standard leaves the value of a fresh variable undefined. gopas sets it to ze
 `write` of a real with no fraction width uses scientific notation, such as `1.2500000000000000E+01`. A fraction width selects fixed point with that many digits after the decimal point. When the total width is omitted, an integer uses 11 columns, a real in scientific form uses 29, a boolean uses 5 (`TRUE` or `FALSE`), a character uses 1, and a string uses its own length. A value longer than the requested width is written in full, except a boolean or a string, which is cut to fit.
 
 A violation of a language rule is reported and the program is not run. A designated error is a situation the standard lists as an error and allows an implementation to leave undetected. gopas may let such a program continue. Storing a value outside a subrange is one of these: the value is kept, unless `-range` is set, in which case the program stops. An index outside an array still stops the program, because a Go array has a fixed length.
+
+## License
+
+gopas is released under the MIT License, see `LICENSE`. The third-party programs in `testdata/pvs`, `testdata/p5` and `testdata/bench` are not covered by it and keep their own terms.
