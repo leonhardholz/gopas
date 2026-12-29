@@ -430,6 +430,27 @@ end.
 	}
 }
 
+// Standard input that is a pipe cannot go back, so reset has no effect on it.
+func TestResetPipedInput(t *testing.T) {
+	src := `program p(input, output);
+var c: char;
+begin
+  reset(input);
+  read(c);
+  write(c);
+  reset(input);
+  write(input^);
+  readln;
+  reset(input);
+  read(c);
+  writeln(c)
+end.
+`
+	if got := runGeneratedInput(t, src, "ab\nc\n"); got != "abc\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestFlushPartialLine(t *testing.T) {
 	src := `program p(output);
 begin

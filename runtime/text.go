@@ -151,8 +151,14 @@ func (t *Text) Rewrite() {
 	t.gen = true
 }
 
-// Reset reads the file from the first character.
+// Reset reads the file from the first character. Standard input may be a pipe
+// or a terminal, which cannot go back. Reading then continues where it is.
 func (t *Text) Reset() {
+	if t.store != nil && !t.store.own {
+		if _, err := t.store.f.Seek(0, io.SeekStart); err != nil {
+			return
+		}
+	}
 	t.ready = false
 	t.implicit = false
 	t.past = false
