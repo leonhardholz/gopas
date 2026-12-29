@@ -2269,6 +2269,11 @@ func (g *gen) binary(e *ast.Binary) string {
 		g.use(runtime.PartBase)
 		return fmt.Sprintf("rtQuo(%s, %s)", l, r)
 	case "div":
+		if d := g.op(e.Right).val; knownInt(d) && d.n == 0 {
+			// Go rejects this division even where it is not reached.
+			g.use(runtime.PartBase)
+			return fmt.Sprintf("rtDivZero(%s)", l)
+		}
 		return "(" + l + " / " + r + ")"
 	case "mod":
 		g.use(runtime.PartBase)

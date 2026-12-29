@@ -53,6 +53,9 @@ func In(n int, s Bits) bool {
 	return s[uint(n)/64]&(1<<(uint(n)%64)) != 0
 }
 
+// DivZero is the division of n by a constant that is zero.
+func DivZero(n int) int { panic("division by zero") }
+
 // InRanges reports whether n is in one of the ranges, whose ends can lie
 // outside 0..255.
 func InRanges(n int, ranges ...[2]int) bool {

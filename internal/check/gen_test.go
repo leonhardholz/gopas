@@ -567,6 +567,19 @@ end.
 	}
 }
 
+// A division by a constant zero stops the program only when it is reached.
+func TestDivisionByConstantZero(t *testing.T) {
+	src := "program p(output); const z = 0; var i: integer; begin i := 5; if z <> 0 then i := i div z + 1 mod z; write(i:1); %s end.\n"
+	if got := runGenerated(t, fmt.Sprintf(src, "writeln")); got != "5\n" {
+		t.Fatalf("got %q", got)
+	}
+	for _, body := range []string{"i := i div z", "i := 1 div (z)", "i := 7 mod 0"} {
+		if got, err := runOutput(t, fmt.Sprintf(src, body), nil); err == nil || !strings.Contains(err.Error(), "panic: ") {
+			t.Errorf("%s: got %q, %v", body, got, err)
+		}
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
