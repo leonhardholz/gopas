@@ -190,15 +190,16 @@ end.
 	if len(errs) > 0 {
 		t.Fatal(errs)
 	}
-	if !strings.Contains(out, "func look(a *int, i int, j int)") {
+	const cp = "	a = rtCopy(a, j-i+1)\n"
+	if !strings.Contains(out, "func look(a *int, i int, j int) {\n") || strings.Contains(out, "func look(a *int, i int, j int) {\n"+cp) {
 		t.Fatal("read-only parameter was copied\n", out)
 	}
 	for _, name := range []string{"wrap", "outer"} {
-		if !strings.Contains(out, "func "+name+"(_a *int, i int, j int)") {
+		if !strings.Contains(out, "func "+name+"(a *int, i int, j int) {\n"+cp) {
 			t.Fatalf("%s was not copied\n%s", name, out)
 		}
 	}
-	if !strings.Contains(out, "func setf(_a *rec, i int, j int)") {
+	if !strings.Contains(out, "func setf(a *rec, i int, j int) {\n"+cp) {
 		t.Fatal("with assignment was not treated as a write\n", out)
 	}
 	if got := runGenerated(t, src); got != "1\n1\n1\n1\n" {
@@ -297,7 +298,7 @@ end.
 	if len(errs) > 0 {
 		t.Fatal(errs)
 	}
-	if !strings.Contains(out, "func sum(a *int, l int, h int)") {
+	if !strings.Contains(out, "func sum(a *int, l int, h int)") || strings.Contains(out, "a = rtCopy(") {
 		t.Fatalf("the parameter is copied:\n%s", out)
 	}
 	if got := runGenerated(t, src); got != "sum\n12\n" {

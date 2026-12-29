@@ -45,14 +45,13 @@ const (
 
 func area(s *shape) float64 {
 	var _res0 float64
-	_t0 := &*s
+	_t0 := s
 	switch _t0.tag {
 	case circle:
 		_res0 = 3.14159 * _t0.radius * _t0.radius
 	case rectangle:
 		_res0 = _t0.width * _t0.height
 	}
-	_ = _t0
 	return _res0
 }
 ```

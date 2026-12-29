@@ -19,3 +19,13 @@ func Move[T any](src, dst *T, n int) {
 	}
 	copy(unsafe.Slice(dst, n), unsafe.Slice(src, n))
 }
+
+// Copy returns a copy of the n elements that start at src.
+func Copy[T any](src *T, n int) *T {
+	if n <= 0 || src == nil {
+		return src
+	}
+	dst := make([]T, n)
+	copy(dst, unsafe.Slice(src, n))
+	return &dst[0]
+}

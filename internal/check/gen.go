@@ -45,7 +45,7 @@ func Generate(p *ast.Program, opt *Options) (string, []Error) {
 	if len(c.errs) > 0 {
 		return "", c.errs
 	}
-	g := &gen{b: &strings.Builder{}, c: c, strs: map[int]bool{}, withTmp: map[ast.Expr]string{}}
+	g := &gen{b: &strings.Builder{}, c: c, strs: map[int]bool{}, withTmp: map[ast.Expr]string{}, tmpUsed: map[string]bool{}}
 	if opt != nil {
 		g.opt = *opt
 	}
@@ -86,6 +86,7 @@ type gen struct {
 	queue     []Type
 	aliases   []string
 	withTmp   map[ast.Expr]string
+	tmpUsed   map[string]bool // the variables in withTmp that the Go code reads
 	withLive  []ast.Expr
 	emitted   map[*obj]bool
 	taken     map[string]bool
@@ -637,9 +638,6 @@ func (g *gen) trackParams(o *obj) {
 	}
 	for _, p := range o.params {
 		name := g.valName(p.name)
-		if g.copies(p) {
-			name = "_" + name
-		}
 		var ob *obj
 		if o.inner != nil {
 			ob = o.inner.objs[p.name]
@@ -1043,11 +1041,7 @@ func (g *gen) sigParts(ps []*parm) []string {
 		}
 		elem := g.goType(grp[0].schema.leaf())
 		for _, q := range grp {
-			name := g.valName(q.name)
-			if g.copies(q) {
-				name = "_" + name
-			}
-			parts = append(parts, name+" *"+elem)
+			parts = append(parts, g.valName(q.name)+" *"+elem)
 		}
 		for _, b := range grp[0].bounds {
 			parts = append(parts, g.valName(b.name)+" "+g.goType(b.typ))
@@ -1064,28 +1058,14 @@ func (g *gen) funcType(ps []*parm, result Type) string {
 	return "func(" + strings.Join(parts, ", ") + ") " + g.goType(result)
 }
 
+// prologue copies the conformant value parameters that need it.
 func (g *gen) prologue(ps []*parm) {
 	for _, p := range ps {
-		if !g.copies(p) {
-			continue
+		if g.copies(p) {
+			g.use(runtime.PartMem)
+			name := g.valName(p.name)
+			g.line("%s = rtCopy(%s, %s)", name, name, g.sizeExpr(p.bounds))
 		}
-		g.use(runtime.PartMem)
-		elem := g.goType(p.schema.leaf())
-		n := g.sizeExpr(p.bounds)
-		buf := "_buf" + g.valName(p.name)
-		nn := "_n" + g.valName(p.name)
-		src := "_" + g.valName(p.name)
-		dst := g.valName(p.name)
-		if g.fn != nil && g.fn.inner != nil {
-			g.noteUse(g.fn.inner.objs[p.name])
-		}
-		g.line("%s := %s", nn, n)
-		g.line("%s := make([]%s, %s)", buf, elem, nn)
-		g.line("if %s > 0 { rtMove(%s, &%s[0], %s) }", nn, src, buf, nn)
-		g.line("var %s *%s", dst, elem)
-		g.line("if %s > 0 { %s = &%s[0] }", nn, dst, buf)
-		g.line("_ = %s", dst)
-		g.line("_ = %s", buf)
 	}
 }
 
@@ -1693,15 +1673,29 @@ func (g *gen) caseStmt(s *ast.Case) {
 func (g *gen) withStmt(s *ast.With) {
 	for _, rec := range s.Recs {
 		tmp := g.fresh()
-		g.line("%s := &(%s)", tmp, g.lvalue(rec))
+		place := "&(" + g.lvalue(rec) + ")"
+		if n, ok := unparen(rec).(*ast.Name); ok && place == "&((*"+g.valName(n.Ident)+"))" {
+			// A variable parameter is a pointer that is never nil.
+			place = g.valName(n.Ident)
+		}
+		g.line("%s := %s", tmp, place)
 		g.withTmp[rec] = tmp
 	}
 	g.withLive = append(g.withLive, s.Recs...)
 	g.stmt(s.Body)
 	g.withLive = g.withLive[:len(g.withLive)-len(s.Recs)]
 	for _, rec := range s.Recs {
-		g.line("_ = %s", g.withTmp[rec])
+		if tmp := g.withTmp[rec]; !g.tmpUsed[tmp] {
+			g.line("_ = %s", tmp)
+		}
 	}
+}
+
+// withVar is the Go variable that points to rec, a record of a with statement.
+func (g *gen) withVar(rec ast.Expr) string {
+	tmp := g.withTmp[rec]
+	g.tmpUsed[tmp] = true
+	return tmp
 }
 
 // withRefs is the variables of the active with statements that p could point
@@ -1714,7 +1708,7 @@ func (g *gen) withRefs(p Type) []string {
 	var out []string
 	for _, rec := range g.withLive {
 		if _, ok := unparen(rec).(*ast.Deref); ok && sameType(ptr.base, g.op(rec).typ) {
-			out = append(out, g.withTmp[rec])
+			out = append(out, g.withVar(rec))
 		}
 	}
 	return out
@@ -2636,8 +2630,7 @@ func (g *gen) lvalue(e ast.Expr) string {
 	case *ast.Name:
 		op := g.op(e)
 		if op.obj != nil && op.obj.withBase != nil {
-			tmp := g.withTmp[op.obj.withBase]
-			return tmp + "." + g.goName(op.obj.field)
+			return g.withVar(op.obj.withBase) + "." + g.goName(op.obj.field)
 		}
 		g.noteUse(op.obj)
 		name := g.valName(e.Ident)
