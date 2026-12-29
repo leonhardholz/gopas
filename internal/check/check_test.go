@@ -798,14 +798,6 @@ func TestSetLimit(t *testing.T) {
 	}
 }
 
-func TestCharSet(t *testing.T) {
-	src := "program p(output); const c = '\u0100'; begin end."
-	prog := parseSource(t, src)
-	if errs := Check(prog); !has(errs, "character outside the set") {
-		t.Fatal(errs)
-	}
-}
-
 func parseFile(t *testing.T, path string) *ast.Program {
 	t.Helper()
 	got, err := syntax.ParseFile(path)

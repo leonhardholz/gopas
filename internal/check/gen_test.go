@@ -542,6 +542,31 @@ end.
 	}
 }
 
+// A character outside ASCII is the bytes it has in the program, as in a file.
+func TestTextIsBytes(t *testing.T) {
+	src := `program p(input, output);
+const euro = '€';
+var s: packed array [1..4] of char; c: char; n: integer;
+procedure show(a: packed array [l..h: integer] of char);
+begin write(a[l], a[l + 1], h:2, ' ') end;
+begin
+  s := 'aüb'; writeln(s, ' Grüße ', euro, s = 'aüb');
+  show('ü'); n := 0;
+  while not eoln do begin read(c); write(c); n := n + 1 end;
+  writeln(n:2)
+end.
+`
+	if got := runGeneratedInput(t, src, "Grüße\n"); got != "aüb Grüße € TRUE\nü 2 Grüße 7\n" {
+		t.Fatalf("got %q", got)
+	}
+	for _, body := range []string{"c := 'ü'", "s := 'üb'"} {
+		src := "program p; var c: char; s: packed array [1..2] of char; begin " + body + " end.\n"
+		if _, errs := Generate(parseSource(t, src), nil); len(errs) != 1 || errs[0].Code != ErrTypeConflict {
+			t.Errorf("%s: got %v", body, errs)
+		}
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

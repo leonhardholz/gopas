@@ -163,6 +163,8 @@ gopas implements the language of ISO 7185:1990 and rejects a program that depend
 
 The standard leaves the value of a fresh variable undefined. gopas sets it to zero: a number is 0, a boolean is false, a character is `chr(0)`, a pointer is nil, and every component of an array, record, or set is zero in the same way.
 
+A character is a byte. An umlaut or another character outside ASCII is several bytes in UTF-8, so `'ü'` is a string of length 2 and not a `char`. Text with such characters is read and written unchanged.
+
 A line of a text file ends with a line feed, or with a carriage return and a line feed as on Windows. `write` always ends it with a line feed.
 
 `eoln(f)` is true when the text file `f` is at the end of a line, and also when it is at the end of the file. A loop that reads until end of line therefore stops at the end of the file as well.

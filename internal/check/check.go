@@ -1114,17 +1114,11 @@ func (c *checker) constantVal(e ast.Expr) *value {
 			c.errorf(ErrEmptyString)
 			return &value{typ: invalid}
 		}
-		for _, r := range e.Value {
-			if r > 255 {
-				c.errorf(ErrCharRange)
-				return &value{typ: invalid}
-			}
+		// A character is a byte, also when the program is read from a file.
+		if len(e.Value) == 1 {
+			return &value{typ: charType, known: true, n: int64(e.Value[0]), text: e.Value}
 		}
-		if len([]rune(e.Value)) == 1 {
-			r := []rune(e.Value)[0]
-			return &value{typ: charType, known: true, n: int64(r), text: e.Value}
-		}
-		return &value{typ: stringOf(len([]rune(e.Value))), text: e.Value}
+		return &value{typ: stringOf(len(e.Value)), text: e.Value}
 	case *ast.Paren:
 		return c.constant(e.X)
 	case *ast.Name:

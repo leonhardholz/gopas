@@ -2157,8 +2157,8 @@ func (g *gen) value(e ast.Expr) string {
 	case *ast.Real:
 		return realLit(e.Text)
 	case *ast.Str:
-		if len([]rune(e.Value)) == 1 {
-			return charLit(int64([]rune(e.Value)[0]))
+		if len(e.Value) == 1 {
+			return charLit(int64(e.Value[0]))
 		}
 		return g.strLit(e.Value)
 	case *ast.Nil:
@@ -2641,8 +2641,8 @@ func (g *gen) scalarPtr(e ast.Expr) (ptr string, dyn []string, nums []int64) {
 	if p, ok := e.(*ast.Paren); ok {
 		return g.scalarPtr(p.X)
 	}
-	if s, ok := e.(*ast.Str); ok && len([]rune(s.Value)) != 1 {
-		n := len([]rune(s.Value))
+	if s, ok := e.(*ast.Str); ok && len(s.Value) != 1 {
+		n := len(s.Value)
 		return "&(&" + g.strLit(s.Value) + ")[0]", nil, []int64{1, int64(n)}
 	}
 	v := g.viewOf(e)
@@ -2758,15 +2758,14 @@ func (g *gen) intLit(n int64) string {
 }
 
 func (g *gen) strLit(s string) string {
-	rs := []rune(s)
-	g.strs[len(rs)] = true
+	g.strs[len(s)] = true
 	var b strings.Builder
-	fmt.Fprintf(&b, "str%d{", len(rs))
-	for i, r := range rs {
+	fmt.Fprintf(&b, "str%d{", len(s))
+	for i := 0; i < len(s); i++ {
 		if i > 0 {
 			b.WriteByte(',')
 		}
-		b.WriteString(charLit(int64(r)))
+		b.WriteString(charLit(int64(s[i])))
 	}
 	b.WriteByte('}')
 	return b.String()

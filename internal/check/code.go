@@ -74,7 +74,6 @@ const (
 	ErrNeedPacked       Code = 197
 	ErrVarType          Code = 199
 	ErrVariantCover     Code = 200
-	ErrCharRange        Code = 203
 	ErrLabelRange       Code = 205
 	ErrWriteKind        Code = 236
 	ErrWriteType        Code = 236
@@ -216,7 +215,6 @@ var textOf = map[Code]string{
 	ErrNeedPacked:       "'%s' requires a packed array",
 	ErrVarType:          "variable parameter type mismatch",
 	ErrVariantCover:     "variant does not cover '%s'",
-	ErrCharRange:        "character outside the set",
 	ErrLabelRange:       "label out of range",
 	ErrWriteKind:        "type error in write",
 	ErrDupProgramParam:  "program parameter '%s' declared twice",
