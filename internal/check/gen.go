@@ -2413,6 +2413,9 @@ func (g *gen) binary(e *ast.Binary) string {
 			// Go rejects this division even where it is not reached.
 			g.use(runtime.PartBase)
 			return fmt.Sprintf("rtDivZero(%s)", l)
+		} else if g.opt.Overflow && (!knownInt(d) || d.n == -1) {
+			g.use(runtime.PartBase)
+			return fmt.Sprintf("rtDiv(%s, %s)", l, r)
 		}
 		return "(" + l + " / " + r + ")"
 	case "mod":

@@ -1241,6 +1241,25 @@ func TestErrorPlaceInVariantPart(t *testing.T) {
 	}
 }
 
+// Only the smallest integer divided by -1 is too large.
+func TestDivOverflow(t *testing.T) {
+	src := `program p(output); var i, j: integer;
+begin i := -maxint - 1; j := -1; write((i + 1) div j = maxint, 7 div (-2), i div 2 < 0); i := %s; writeln end.
+`
+	opt := &Options{Overflow: true}
+	if got, err := runOutput(t, fmt.Sprintf(src, "(i + 1) div (-1)"), opt); err != nil || got != " TRUE         -3 TRUE\n" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	for _, e := range []string{"i div j", "i div (-1)", "(-maxint - 1) div (-1)"} {
+		if _, err := runOutput(t, fmt.Sprintf(src, e), opt); err == nil || !strings.Contains(err.Error(), "runtime error: overflow") {
+			t.Errorf("%s: %v", e, err)
+		}
+		if _, err := runOutput(t, fmt.Sprintf(src, e), nil); err != nil {
+			t.Errorf("%s: %v", e, err)
+		}
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

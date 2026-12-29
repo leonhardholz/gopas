@@ -53,6 +53,14 @@ func In(n int, s Bits) bool {
 	return s[uint(n)/64]&(1<<(uint(n)%64)) != 0
 }
 
+// Div returns a / b, or stops when the result is too large.
+func Div(a, b int) int {
+	if a == MinInt && b == -1 {
+		panic("overflow")
+	}
+	return a / b
+}
+
 // DivZero is the division of n by a constant that is zero.
 func DivZero(n int) int { panic("division by zero") }
 
