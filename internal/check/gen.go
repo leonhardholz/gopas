@@ -3,6 +3,7 @@ package check
 import (
 	"fmt"
 	"go/format"
+	"math"
 	"regexp"
 	"sort"
 	"strconv"
@@ -1591,39 +1592,72 @@ func (g *gen) forStmt(s *ast.For) {
 		name = g.hoist(o.name)
 	}
 	g.noteUse(o)
-	gt := g.goType(t)
-	a, b := g.fresh(), g.fresh()
-	g.line("{")
-	g.ind++
-	g.line("var %s %s = %s", a, gt, g.cast(g.op(s.From).typ, t, g.value(s.From)))
-	g.line("var %s %s = %s", b, gt, g.cast(g.op(s.To).typ, t, g.value(s.To)))
-	g.line("%s = %s", name, a)
+	from := g.cast(g.op(s.From).typ, t, g.value(s.From))
+	to := g.cast(g.op(s.To).typ, t, g.value(s.To))
 	op := "<="
 	if s.Down {
 		op = ">="
 	}
-	g.line("if %s {", g.rel(name, b, t, op))
+	if g.canPass(s, t) {
+		g.line("for %s = %s; %s %s %s; %s {", name, from, name, op, to, step(name, t, s.Down))
+		g.ind++
+		g.stmt(s.Body)
+		g.ind--
+		g.line("}")
+		return
+	}
+	// The variable must not go past the last value, which can be the largest
+	// one there is.
+	a, b := g.fresh(), g.fresh()
+	g.line("{")
+	g.ind++
+	// Two statements, because Go could call a function in the last value before
+	// it reads a variable in the first one.
+	g.line("var %s %s = %s", a, g.goType(t), from)
+	g.line("var %s %s = %s", b, g.goType(t), to)
+	g.line("if %s {", g.rel(a, b, t, op))
 	g.ind++
 	if lo, hi, ok := subrangeSpan(t); ok && g.opt.Range {
 		g.use(runtime.PartBase)
-		g.line("rtInRange(%s, %s, %s)", g.asIntGo(t, name), g.intLit(lo), g.intLit(hi))
+		g.line("rtInRange(%s, %s, %s)", g.asIntGo(t, a), g.intLit(lo), g.intLit(hi))
 		g.line("rtInRange(%s, %s, %s)", g.asIntGo(t, b), g.intLit(lo), g.intLit(hi))
 	}
-	g.line("for {")
+	g.line("for %s = %s; ; %s {", name, a, step(name, t, s.Down))
 	g.ind++
 	g.stmt(s.Body)
 	g.line("if %s == %s {", name, b)
 	g.ind++
 	g.line("break")
-	g.ind--
-	g.line("}")
-	g.bump(name, t, s.Down)
-	g.ind--
-	g.line("}")
-	g.ind--
-	g.line("}")
-	g.ind--
-	g.line("}")
+	for i := 0; i < 4; i++ {
+		g.ind--
+		g.line("}")
+	}
+}
+
+// canPass reports that the variable of the loop, whose type is t, can hold the
+// value after a constant last one, so a plain Go loop ends.
+func (g *gen) canPass(s *ast.For, t Type) bool {
+	last := g.op(s.To).val
+	if !knownInt(last) {
+		return false
+	}
+	if lo, hi, ok := subrangeSpan(t); ok && g.opt.Range {
+		first := g.op(s.From).val
+		if !knownInt(first) || first.n < lo || first.n > hi || last.n < lo || last.n > hi {
+			return false
+		}
+	}
+	switch host(t) {
+	case booleanType:
+		return false
+	case charType:
+		return s.Down && last.n > 0 || !s.Down && last.n < 255
+	case integerType:
+		// This holds for an int of 32 bits too.
+		return last.n > -math.MaxInt32 && last.n < math.MaxInt32
+	default:
+		return true
+	}
 }
 
 func (g *gen) rel(left, right string, t Type, op string) string {
@@ -1640,16 +1674,16 @@ func (g *gen) rel(left, right string, t Type, op string) string {
 	}
 }
 
-func (g *gen) bump(name string, t Type, down bool) {
-	if host(t) == booleanType {
-		g.line("%s = !%s", name, name)
-		return
+// step is the Go statement that takes a loop variable to the next value.
+func step(name string, t Type, down bool) string {
+	switch {
+	case host(t) == booleanType:
+		return name + " = !" + name
+	case down:
+		return name + "--"
+	default:
+		return name + "++"
 	}
-	if down {
-		g.line("%s = %s - 1", name, name)
-		return
-	}
-	g.line("%s = %s + 1", name, name)
 }
 
 func (g *gen) caseStmt(s *ast.Case) {

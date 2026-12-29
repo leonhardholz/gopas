@@ -777,6 +777,50 @@ end.
 	}
 }
 
+// The last value of a for statement can be the largest of its type.
+func TestForLimits(t *testing.T) {
+	src := `program p(output);
+type e = (red, green, blue);
+var i, n: integer; c: char; b: boolean; x: e; s: 1..3;
+function f(k: integer): integer; begin write('f', k:1, ' '); f := k end;
+function last: integer; begin n := 9; last := 2 end;
+begin
+  n := 1;
+  for i := n to last do write(i:1, ' ');
+  n := 0;
+  for i := maxint - 1 to maxint do n := n + 1;
+  for i := -maxint + 1 downto -maxint do n := n + 1;
+  for c := chr(254) to chr(255) do n := n + 1;
+  for c := 'a' to 'c' do write(c);
+  for c := 'c' downto 'a' do write(c);
+  for b := false to true do write(b:6);
+  for b := true downto false do write(b:6);
+  for x := red to blue do write(ord(x):2);
+  for x := blue downto red do write(ord(x):2);
+  for s := 1 to 3 do write(s:2);
+  writeln(n:2);
+  i := 3;
+  for i := f(1) to f(i) do write(i:1);
+  for i := f(3) downto 2 do write(i:1);
+  for i := 5 to 4 do write('no');
+  for i := n to 5 do write('no');
+  for i := 1 to 3 do if i = 2 then writeln(' ', i:1)
+end.
+`
+	want := "1 2 abccba FALSE  TRUE  TRUE FALSE 0 1 2 2 1 0 1 2 3 6\nf1 f3 123f3 32 2\n"
+	for _, opt := range []*Options{nil, {Range: true, Overflow: true}} {
+		if got, err := runOutput(t, src, opt); err != nil || got != want {
+			t.Fatalf("got %q, want %q, %v", got, want, err)
+		}
+	}
+	out, _ := Generate(parseSource(t, src), nil)
+	for _, want := range []string{"for c = 'a'; c <= 'c'; c++ {", "for x = blue; x >= red; x-- {", "for i = _t"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %s in\n%s", want, out[strings.Index(out, "func main"):])
+		}
+	}
+}
+
 // A pointer to a file has a type with a name, which has no methods in Go.
 func TestPointerToFile(t *testing.T) {
 	src := `program p(output);
