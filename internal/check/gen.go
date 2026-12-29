@@ -2317,7 +2317,11 @@ func (g *gen) boolOp(op, l, r string) string {
 	if !g.opt.CompleteBool {
 		return "(" + l + " " + op + " " + r + ")"
 	}
-	return fmt.Sprintf("func() bool { a := %s; b := %s; return a %s b }()", l, r, op)
+	g.use(runtime.PartBase)
+	if op == "&&" {
+		return "rtAnd(" + l + ", " + r + ")"
+	}
+	return "rtOr(" + l + ", " + r + ")"
 }
 
 func (g *gen) strCmp(op string, l, r ast.Expr) string {
@@ -2397,23 +2401,72 @@ func (g *gen) setBits(e ast.Expr) string {
 	return "rtBits(" + g.lvalue(e) + ")"
 }
 
+// setLit is a set constructor. The constant members are a value that is known
+// here, and each of the others is a call that adds to it.
 func (g *gen) setLit(e *ast.SetLit) string {
-	if len(e.Elems) == 0 {
-		g.use(runtime.PartBase)
-		return "rtBits{}"
-	}
 	g.use(runtime.PartBase)
-	var b strings.Builder
-	b.WriteString("func() rtBits { b := rtBits{}; ")
+	var bits runtime.Bits
+	var known []string
+	var rest []*ast.SetElem
 	for _, el := range e.Elems {
-		if el.High == nil {
-			fmt.Fprintf(&b, "b = rtIncl(b, %s); ", g.asIntExpr(el.Low))
+		lo := g.op(el.Low).val
+		hi, text := lo, pascal(el.Low)
+		if el.High != nil {
+			hi = g.op(el.High).val
+			text += ".." + pascal(el.High)
+		}
+		if !knownInt(lo) || !knownInt(hi) {
+			rest = append(rest, el)
 			continue
 		}
-		fmt.Fprintf(&b, "b = rtInclRange(b, %s, %s); ", g.asIntExpr(el.Low), g.asIntExpr(el.High))
+		bits = runtime.InclRange(bits, int(lo.n), int(hi.n))
+		known = append(known, text)
 	}
-	b.WriteString("return b }()")
-	return b.String()
+	s := bitsLit(bits)
+	if len(known) > 0 {
+		s += " /* " + strings.ReplaceAll(strings.Join(known, ", "), "*/", "* /") + " */"
+	}
+	for _, el := range rest {
+		if el.High == nil {
+			s = fmt.Sprintf("rtIncl(%s, %s)", s, g.asIntExpr(el.Low))
+			continue
+		}
+		s = fmt.Sprintf("rtInclRange(%s, %s, %s)", s, g.asIntExpr(el.Low), g.asIntExpr(el.High))
+	}
+	return s
+}
+
+// bitsLit is the Go literal of a set, without the zero words at its end.
+func bitsLit(b runtime.Bits) string {
+	n := len(b)
+	for n > 0 && b[n-1] == 0 {
+		n--
+	}
+	words := make([]string, n)
+	for i := range words {
+		words[i] = fmt.Sprintf("%#x", b[i])
+	}
+	return "rtBits{" + strings.Join(words, ", ") + "}"
+}
+
+// pascal is a constant member of a set as the program spells it.
+func pascal(e ast.Expr) string {
+	switch e := e.(type) {
+	case *ast.Int:
+		return e.Text
+	case *ast.Str:
+		return "'" + strings.ReplaceAll(e.Value, "'", "''") + "'"
+	case *ast.Name:
+		return e.Ident
+	case *ast.Unary:
+		return e.Op + pascal(e.X)
+	case *ast.Binary:
+		return pascal(e.Left) + " " + e.Op + " " + pascal(e.Right)
+	case *ast.Paren:
+		return "(" + pascal(e.X) + ")"
+	default:
+		return "?"
+	}
 }
 
 // storeTarget is the left-hand side of an assignment. Storing a whole

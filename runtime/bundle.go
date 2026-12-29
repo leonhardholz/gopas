@@ -23,7 +23,7 @@ func Bundle(prog string, part Part) (string, error) {
 		return prog, nil
 	}
 	fset := token.NewFileSet()
-	user, err := parser.ParseFile(fset, "main.go", prog, parser.SkipObjectResolution)
+	user, err := parser.ParseFile(fset, "main.go", prog, parser.ImportsOnly)
 	if err != nil {
 		return "", err
 	}
@@ -41,13 +41,12 @@ func Bundle(prog string, part Part) (string, error) {
 	if err := prefixNames(fset, files); err != nil {
 		return "", err
 	}
-	rt := merge(files)
-	rt.Decls = append(rt.Decls, user.Decls...)
 	var buf bytes.Buffer
-	if err := printer.Fprint(&buf, fset, rt); err != nil {
+	if err := printer.Fprint(&buf, fset, merge(files)); err != nil {
 		return "", err
 	}
-	out := buf.String()
+	// The program follows as it is, without its package clause.
+	out := buf.String() + "\n" + prog[fset.Position(user.Name.End()).Offset:]
 	if cleanup {
 		out = injectCleanup(out)
 	}

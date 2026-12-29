@@ -123,6 +123,12 @@ func Unpack[T any](src, dst []T, start int, check bool) {
 	copy(dst[start:], src)
 }
 
+// And is a and b. A call evaluates both, unlike && in Go.
+func And(a, b bool) bool { return a && b }
+
+// Or is a or b. A call evaluates both, unlike || in Go.
+func Or(a, b bool) bool { return a || b }
+
 // SetFit returns s, and panics when s contains an ordinal outside lo..hi.
 func SetFit(s Bits, lo, hi int) Bits {
 	allow := fill(Bits{}, lo, hi)

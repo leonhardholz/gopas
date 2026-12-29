@@ -371,6 +371,50 @@ end.
 	}
 }
 
+// The names a and b of a program are not hidden by a helper of the generator.
+func TestSetAndCompleteNames(t *testing.T) {
+	src := `program p(output);
+const low = 'a'; two = 2;
+type color = (red, green, blue);
+var a: integer; b: integer; n: integer; c: char; k: color;
+function yes: boolean; begin n := n + 1; yes := true end;
+function no: boolean; begin n := n + 1; no := false end;
+function next: integer; begin n := n + 1; next := n end;
+procedure flags; var a, b: boolean;
+begin a := true; b := false; writeln(b and a, b or a, a and b, a or b) end;
+begin
+  a := 1; b := 3;
+  writeln(3 in [b], 2 in [a..b], 4 in [a..b], [b, two] = [2..3]);
+  writeln([5..1] = [], [b..a] = [], 0 in [0..255], 255 in [0..255]);
+  c := '''';
+  writeln(c in ['''', '*'..'/'], 'k' in [low..'z', '0'..'9'], '5' in [low..'z', '0'..'9'], 'K' in [low..'z']);
+  k := blue;
+  writeln(k in [red, blue], green in [red, blue], true in [false..true], not (1 in [-two + 4]));
+  n := 0;
+  writeln([next, next..next] = [1..3]);
+  flags;
+  n := 0;
+  if (no and yes) or (yes or no) then writeln(n:1)
+end.
+`
+	want := " TRUE TRUEFALSE TRUE\n TRUE TRUE TRUE TRUE\n TRUE TRUE TRUEFALSE\n TRUEFALSE TRUE TRUE\n TRUE\nFALSE TRUEFALSE TRUE\n4\n"
+	got, err := runOutput(t, src, &Options{CompleteBool: true})
+	if err != nil || got != want {
+		t.Fatalf("got %q, want %q: %v", got, want, err)
+	}
+}
+
+func TestConstantSet(t *testing.T) {
+	src := "program p(output); var c: char; begin c := 'k'; if c in ['a'..'z', '0'..'9'] then writeln('ok') end.\n"
+	out, errs := Generate(parseSource(t, src), nil)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if want := "rtBits{0x3ff000000000000, 0x7fffffe00000000} /* 'a'..'z', '0'..'9' */"; !strings.Contains(out, want) {
+		t.Fatalf("no %s in\n%s", want, out)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
@@ -1320,7 +1364,7 @@ func TestGenerateSwitches(t *testing.T) {
 	if len(errs) > 0 {
 		t.Fatal(errs)
 	}
-	if !strings.Contains(got, "func() bool") {
+	if !strings.Contains(got, "rtAnd(") {
 		t.Fatalf("complete evaluation missing from\n%s", got)
 	}
 }
