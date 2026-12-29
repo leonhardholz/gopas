@@ -2224,7 +2224,8 @@ func (g *gen) step(name string, arg ast.Expr) string {
 	}
 	t := g.op(arg).typ
 	lo, hi := "-rtMaxInt", "rtMaxInt"
-	if l, h, ok := ordinalSpan(t); ok {
+	// A subrange counts as its host type here: ISO 7185, 6.7.1.
+	if l, h, ok := ordinalSpan(host(t)); ok {
 		lo, hi = g.intLit(l), g.intLit(h)
 	}
 	g.use(runtime.PartBase)

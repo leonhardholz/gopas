@@ -1002,6 +1002,28 @@ end.
 	}
 }
 
+// The result of succ and pred can lie outside the subrange of the argument.
+func TestStepOfSubrange(t *testing.T) {
+	src := `program p(output);
+type color = (red, green, blue);
+var x: 1..10; c: red..green; d: color; i: integer; l: 'a'..'b';
+begin
+  x := 10; i := succ(x); write(i:1); x := 1; write(pred(x):2);
+  c := green; d := succ(c); write(ord(d):2); l := 'b'; write(succ(l):2);
+  %s; writeln
+end.
+`
+	opt := &Options{Range: true}
+	if got, err := runOutput(t, fmt.Sprintf(src, "x := succ(x)"), opt); err != nil || got != "11 0 2 c\n" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	for _, body := range []string{"x := pred(x)", "c := succ(c)", "d := succ(succ(c))", "i := maxint; i := succ(i)"} {
+		if got, err := runOutput(t, fmt.Sprintf(src, body), opt); err == nil {
+			t.Errorf("%s: got %q", body, got)
+		}
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
