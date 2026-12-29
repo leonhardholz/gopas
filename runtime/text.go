@@ -97,7 +97,7 @@ func (s *store) close() {
 // Any other text file is a disk file. Rewrite truncates it and Reset reads it
 // from the first byte. Reads and writes go through a buffer.
 type Text struct {
-	Buf      byte
+	buf      byte // The buffer variable. Use Cur, which loads it.
 	name     string
 	out      io.Writer
 	store    *store
@@ -129,7 +129,7 @@ func (t *Text) Bind(name string) { t.name = name }
 // Rewrite empties the file and leaves it ready to write.
 // A file connected to an external writer, such as output, stays there.
 func (t *Text) Rewrite() {
-	t.Buf = 0
+	t.buf = 0
 	t.eof = true
 	t.ready = false
 	t.line = false
@@ -154,7 +154,7 @@ func (t *Text) Reset() {
 	t.line = false
 	t.saw = false
 	t.endedNL = false
-	t.Buf = 0
+	t.buf = 0
 	t.gen = false
 	if t.out != nil {
 		t.eof = false
@@ -190,25 +190,23 @@ func (t *Text) Put() {
 	if !t.eof {
 		panic("put when not eof")
 	}
-	t.write(string([]byte{t.Buf}))
+	t.write(string([]byte{t.buf}))
 }
 
 // Cur is the buffer variable. The next character is read from the file only
 // now, so a program does not wait for input before it needs it.
 func (t *Text) Cur() *byte {
 	t.prepare()
-	return &t.Buf
+	return &t.buf
 }
 
-// Get advances to the next character. The buffer variable then holds it,
-// or a space when the file is at the end of a line.
+// Get advances to the next character. Cur loads it when it is needed.
 func (t *Text) Get() {
 	t.prepare()
 	if t.eof {
 		panic("get past eof")
 	}
 	t.advance()
-	t.prepare()
 }
 
 // prepare loads the buffer variable. A line marker is presented as a space.
@@ -222,7 +220,7 @@ func (t *Text) prepare() {
 	if t.br == nil {
 		t.eof = true
 		t.line = false
-		t.Buf = 0
+		t.buf = 0
 		return
 	}
 	b, err := t.br.ReadByte()
@@ -230,13 +228,13 @@ func (t *Text) prepare() {
 		if t.saw && !t.endedNL && !t.past {
 			t.eof = false
 			t.line = true
-			t.Buf = ' '
+			t.buf = ' '
 			t.implicit = true
 			return
 		}
 		t.eof = true
 		t.line = false
-		t.Buf = 0
+		t.buf = 0
 		t.implicit = false
 		return
 	}
@@ -246,11 +244,11 @@ func (t *Text) prepare() {
 	t.implicit = false
 	if b == '\n' {
 		t.line = true
-		t.Buf = ' '
+		t.buf = ' '
 		return
 	}
 	t.line = false
-	t.Buf = b
+	t.buf = b
 }
 
 func (t *Text) advance() {
@@ -423,16 +421,15 @@ func pad(s string, width int, exact bool) string {
 }
 
 // ReadChar returns the current character and advances.
-// The buffer variable then holds the next character, as get does.
+// It does not load the character after it, which may still have to be typed.
 // At the end of a line the character is a space, not the line marker.
 func (t *Text) ReadChar() byte {
 	t.prepare()
 	if t.eof {
 		panic("read past eof")
 	}
-	c := t.Buf
+	c := t.buf
 	t.advance()
-	t.prepare()
 	return c
 }
 
@@ -444,8 +441,8 @@ func (t *Text) ReadInt() int {
 		return 0
 	}
 	sign := 1
-	if t.Buf == '+' || t.Buf == '-' {
-		if t.Buf == '-' {
+	if t.buf == '+' || t.buf == '-' {
+		if t.buf == '-' {
 			sign = -1
 		}
 		t.advance()
@@ -453,9 +450,9 @@ func (t *Text) ReadInt() int {
 	}
 	var n int
 	digits := false
-	for !t.eof && t.Buf >= '0' && t.Buf <= '9' {
+	for !t.eof && t.buf >= '0' && t.buf <= '9' {
 		digits = true
-		n = n*10 + int(t.Buf-'0')
+		n = n*10 + int(t.buf-'0')
 		t.advance()
 		t.prepare()
 	}
@@ -473,15 +470,15 @@ func (t *Text) ReadReal() float64 {
 		return 0
 	}
 	var b strings.Builder
-	if t.Buf == '+' || t.Buf == '-' {
-		b.WriteByte(t.Buf)
+	if t.buf == '+' || t.buf == '-' {
+		b.WriteByte(t.buf)
 		t.advance()
 		t.prepare()
 	}
 	sawDigit := false
 	sawDot := false
 	for !t.eof {
-		c := t.Buf
+		c := t.buf
 		switch {
 		case c >= '0' && c <= '9':
 			sawDigit = true
@@ -491,13 +488,13 @@ func (t *Text) ReadReal() float64 {
 			b.WriteByte(c)
 			t.advance()
 			t.prepare()
-			if !t.eof && (t.Buf == '+' || t.Buf == '-') {
-				b.WriteByte(t.Buf)
+			if !t.eof && (t.buf == '+' || t.buf == '-') {
+				b.WriteByte(t.buf)
 				t.advance()
 				t.prepare()
 			}
-			for !t.eof && t.Buf >= '0' && t.Buf <= '9' {
-				b.WriteByte(t.Buf)
+			for !t.eof && t.buf >= '0' && t.buf <= '9' {
+				b.WriteByte(t.buf)
 				t.advance()
 				t.prepare()
 			}
@@ -523,7 +520,7 @@ parsed:
 func (t *Text) skipBlank() {
 	for {
 		t.prepare()
-		if t.eof || (!t.line && t.Buf != ' ' && t.Buf != '\t') {
+		if t.eof || (!t.line && t.buf != ' ' && t.buf != '\t') {
 			return
 		}
 		t.advance()

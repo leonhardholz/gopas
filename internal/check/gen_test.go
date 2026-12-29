@@ -226,12 +226,25 @@ end.
 }
 
 func TestPromptVisibleBeforeRead(t *testing.T) {
-	src := `program p(input, output);
-begin
-  write('go');
-  readln
-end.
-`
+	expectBeforeInput(t, "", "go", "write('go'); readln")
+}
+
+// Reading a line end does not wait for the line after it.
+func TestLineEndDoesNotWait(t *testing.T) {
+	for _, body := range []string{
+		"read(c); read(c); writeln('go')",
+		"get(input); get(input); writeln('go')",
+		"readln; writeln('go')",
+	} {
+		expectBeforeInput(t, "x\n", "go", body)
+	}
+}
+
+// expectBeforeInput runs a program with body as its statements. It sends
+// first, and then want must appear while the program has no more input.
+func expectBeforeInput(t *testing.T, first, want, body string) {
+	t.Helper()
+	src := "program p(input, output);\nvar c: char;\nbegin " + body + " end.\n"
 	prog := parseSource(t, src)
 	out, errs := Generate(prog, nil)
 	if len(errs) > 0 {
@@ -263,7 +276,10 @@ end.
 		t.Fatal(err)
 	}
 	defer cmd.Process.Kill()
-	got := make([]byte, 2)
+	if _, err := io.WriteString(stdin, first); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, len(want))
 	done := make(chan error, 1)
 	go func() {
 		_, err := io.ReadFull(stdout, got)
@@ -275,10 +291,10 @@ end.
 			t.Fatal(err)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("prompt was not written before readln")
+		t.Fatalf("%s: no output before the next input", body)
 	}
-	if string(got) != "go" {
-		t.Fatalf("got %q", got)
+	if string(got) != want {
+		t.Fatalf("%s: got %q", body, got)
 	}
 	if _, err := io.WriteString(stdin, "\n"); err != nil {
 		t.Fatal(err)
