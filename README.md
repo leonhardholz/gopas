@@ -68,6 +68,26 @@ gopas hello.pas
 
 Go must be installed to run gopas as well, because it uses the Go compiler to build the translated program. Turbo Pascal and Delphi extensions are not supported.
 
+## Examples
+
+The programs in `examples` each show a part of the language:
+
+- `queens.pas` solves the eight queens puzzle with recursion and sets.
+- `words.pas` counts the words of a text in a binary tree of records and pointers.
+- `calc.pas` is a calculator with nested functions. After an error, a `goto` leaves all of them at once.
+- `equations.pas` solves linear equations of any size with conformant arrays.
+- `mergesort.pas` sorts numbers with temporary files and their buffer variables.
+- `life.pas` plays the Game of Life with an array of booleans and a `case` statement.
+
+Three of them read their input:
+
+```
+gopas examples/queens.pas
+gopas examples/words.pas < README.md
+gopas -b calc examples/calc.pas
+./calc < examples/calc.in
+```
+
 ## Build
 
 Go 1.18 or later.
