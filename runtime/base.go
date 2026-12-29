@@ -104,13 +104,15 @@ func Subset(a, b Bits) bool {
 	return true
 }
 
-// Idx converts a Pascal index to a zero-based offset.
-// When check is set, an index outside lo..hi panics.
-func Idx(i, lo, hi int, check bool) int {
-	if check && (i < lo || i > hi) {
+// Idx converts an index of a conformant array to a zero-based offset. The
+// array is only a pointer, so Go does not test the index itself.
+func Idx(i, lo, hi int) int {
+	i -= lo
+	// An index below lo is negative here, and so a very large uint.
+	if uint(i) > uint(hi-lo) {
 		panic("index out of range")
 	}
-	return i - lo
+	return i
 }
 
 // Pack copies len(dst) components from src, starting at the zero-based index start.

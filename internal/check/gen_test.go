@@ -878,6 +878,22 @@ begin a(h, k) end.
 	}
 }
 
+// An index outside a conformant array stops the program without -range too.
+func TestConformantIndex(t *testing.T) {
+	src := `program p(output);
+var m: array [1..2, 0..3] of integer; i, j: integer;
+procedure q(var x: array [a..b: integer; c..d: integer] of integer; i, j: integer);
+begin x[i, j] := 7; write(x[i][j]:1) end;
+begin for i := 1 to 2 do for j := 0 to 3 do q(m, i, j); q(m, %s) end.
+`
+	for _, at := range []string{"0, 0", "3, 0", "1, 4", "2, -1", "1, maxint", "1, -maxint", "-maxint - 1, 0"} {
+		_, err := runOutput(t, fmt.Sprintf(src, at), nil)
+		if err == nil || !strings.Contains(err.Error(), "\n77777777runtime error: index out of range\n") {
+			t.Errorf("%s: %v", at, err)
+		}
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

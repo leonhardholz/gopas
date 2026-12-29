@@ -2719,7 +2719,7 @@ func (g *gen) stepIndex(v arrView, ix ast.Expr) arrView {
 		g.use(runtime.PartBase | runtime.PartMem)
 		lo := g.asIntGo(v.bnds[0].typ, g.boundGo(v.bnds[0]))
 		hi := g.asIntGo(v.bnds[1].typ, g.boundGo(v.bnds[1]))
-		diff := fmt.Sprintf("rtIdx(%s, %s, %s, %t)", g.asIntExpr(ix), lo, hi, g.opt.Range)
+		diff := fmt.Sprintf("rtIdx(%s, %s, %s)", g.asIntExpr(ix), lo, hi)
 		stride := g.confStride(a.elem, v.bnds[2:])
 		if stride != "1" {
 			diff += " * " + stride
