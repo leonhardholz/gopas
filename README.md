@@ -1,6 +1,72 @@
 # gopas
 
-gopas translates a Standard Pascal program into Go and runs it. It conforms to ISO 7185:1990, Level 0 and Level 1 conformant-array parameters, and it passes the Pascal Validation Suite, version 5.7, as a whole.
+gopas translates Standard Pascal (ISO 7185:1990) into Go. The output is a single Go file that needs only the standard library, so an old Pascal program builds wherever Go does.
+
+A variant record and a function that uses it
+
+```pascal
+type
+  kind = (circle, rectangle);
+  shape = record
+    name: char;
+    case tag: kind of
+      circle: (radius: real);
+      rectangle: (width, height: real)
+  end;
+
+function area(var s: shape): real;
+begin
+  with s do
+    case tag of
+      circle: area := 3.14159 * radius * radius;
+      rectangle: area := width * height
+    end
+end;
+```
+
+become a struct and a switch:
+
+```go
+type (
+	kind  int64
+	shape struct {
+		name   uint8
+		tag    kind
+		radius float64
+		width  float64
+		height float64
+	}
+)
+
+const (
+	circle kind = iota
+	rectangle
+)
+
+func area(s *shape) float64 {
+	var _res0 float64
+	_t0 := &(*s)
+	switch _t0.tag {
+	case circle:
+		_res0 = ((3.14159 * _t0.radius) * _t0.radius)
+	case rectangle:
+		_res0 = (_t0.width * _t0.height)
+	}
+	_ = _t0
+	return _res0
+}
+```
+
+It covers the whole language at Level 0 and Level 1: nested procedures, non-local `goto`, variant records, sets, file buffers and conformant arrays. It is tested against the complete Pascal Validation Suite, version 5.7.
+
+## Try it
+
+```
+go install github.com/leonhardholz/gopas/cmd/gopas@latest
+gopas hello.pas
+```
+
+Go must be installed to run gopas as well, because it uses the Go compiler to build the translated program. Turbo Pascal and Delphi extensions are not supported.
 
 ## Build
 
