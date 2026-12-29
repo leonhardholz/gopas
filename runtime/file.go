@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"io"
 	"reflect"
+	"strconv"
 	"unsafe"
 )
 
@@ -187,6 +188,10 @@ func readVal(r io.Reader, v reflect.Value) error {
 		var n int64
 		if err := binary.Read(r, binary.LittleEndian, &n); err != nil {
 			return err
+		}
+		if v.OverflowInt(n) {
+			// The file can come from a machine with larger integers.
+			panic(strconv.FormatInt(n, 10) + " in the file is not in -maxint..maxint")
 		}
 		v.SetInt(n)
 		return nil

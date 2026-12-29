@@ -189,9 +189,11 @@ A conformance program must run and report PASS. The empty program is the excepti
 
 gopas implements the language of ISO 7185:1990 and rejects a program that depends on an extension from another compiler.
 
-`integer` is Go's `int`. `maxint` is the largest value of that type, and the smallest integer is `-maxint - 1`. On a 64-bit machine `maxint` is 9223372036854775807. An integer operation that overflows wraps within that range. With `-overflow`, the program stops instead.
+`integer` is Go's `int`. `maxint` is the largest value of that type, and the smallest integer is `-maxint - 1`. On a 64-bit machine `maxint` is 9223372036854775807, on a 32-bit machine 2147483647. An integer operation that overflows wraps within that range. With `-overflow`, the program stops instead.
 
 `div` truncates toward zero, so `(-7) div 2` is `-3`. `mod` with a positive divisor returns a remainder in `0` through `divisor - 1`, so `(-7) mod 2` is `1`. Division by zero stops the program, as does `mod` with a zero or negative divisor. Real division also stops on a zero divisor.
+
+`real` is a 64-bit floating-point number on every machine. A file has the same form on every machine, too. `read` stops the program when an integer in it is too large for the machine.
 
 The standard leaves the value of a fresh variable undefined. gopas sets it to zero: a number is 0, a boolean is false, a character is `chr(0)`, a pointer is nil, and every component of an array, record, or set is zero in the same way.
 

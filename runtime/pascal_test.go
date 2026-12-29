@@ -334,6 +334,31 @@ func TestWriteRealRounding(t *testing.T) {
 	}
 }
 
+// int32 is the integer type of a 32-bit machine.
+func TestReadIntegerTooLarge(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "f")
+	var w File[int64]
+	w.Bind(name)
+	w.Rewrite()
+	w.Write(-1 << 31)
+	w.Write(1<<32 + 7)
+	w.Close()
+	var r File[int32]
+	r.Bind(name)
+	r.Reset()
+	defer r.Close()
+	if r.Buf != -1<<31 {
+		t.Errorf("got %d", r.Buf)
+	}
+	defer func() {
+		if v := recover(); v != "4294967303 in the file is not in -maxint..maxint" {
+			t.Errorf("got %v", v)
+		}
+	}()
+	r.Get()
+	t.Errorf("read %d", r.Buf)
+}
+
 func TestTextLines(t *testing.T) {
 	defer Cleanup()
 	var f Text
