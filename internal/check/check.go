@@ -2,6 +2,7 @@ package check
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 
 	"github.com/leonhardholz/gopas/internal/ast"
@@ -454,12 +455,14 @@ func (c *checker) block(labels []string, labelAt []*ast.Name, consts []*ast.Cons
 			delete(c.waiting, d.Name)
 		})
 	}
-	for name := range c.waiting {
-		if c.section[name] {
-			c.errorf(ErrNotDeclared, name)
-			delete(c.waiting, name)
+	c.inOrder(func() {
+		for name := range c.waiting {
+			if c.section[name] {
+				c.errorf(ErrNotDeclared, name)
+				delete(c.waiting, name)
+			}
 		}
-	}
+	})
 	c.waiting, c.section = prevWaiting, prevSection
 	for _, d := range vars {
 		c.at(d, func() {
@@ -477,21 +480,41 @@ func (c *checker) block(labels []string, labelAt []*ast.Name, consts []*ast.Cons
 	}
 	c.controls = prev
 	c.stmts(body)
-	for name, ok := range c.scope.block.declared {
-		if ok && c.scope.block.sites[name] == nil {
-			c.at(c.scope.block.labelAt[name], func() { c.errorf(ErrLabelNoStmt, name) })
+	c.inOrder(func() {
+		for name, ok := range c.scope.block.declared {
+			if ok && c.scope.block.sites[name] == nil {
+				c.at(c.scope.block.labelAt[name], func() { c.errorf(ErrLabelNoStmt, name) })
+			}
 		}
-	}
-	for _, o := range c.scope.objs {
-		if o.forward && !o.done {
-			c.at(o.at, func() {
-				if p := ast.NamePos(o.at); p.Line != 0 {
-					c.line, c.col = p.Line, p.Col
-				}
-				c.errorf(ErrForward, o.name)
-			})
+		for _, o := range c.scope.objs {
+			if o.forward && !o.done {
+				c.at(o.at, func() {
+					if p := ast.NamePos(o.at); p.Line != 0 {
+						c.line, c.col = p.Line, p.Col
+					}
+					c.errorf(ErrForward, o.name)
+				})
+			}
 		}
-	}
+	})
+}
+
+// inOrder sorts the errors that fn reports by their place in the program. It
+// is for errors found in a map, which Go goes through in a random order.
+func (c *checker) inOrder(fn func()) {
+	n := len(c.errs)
+	fn()
+	errs := c.errs[n:]
+	sort.Slice(errs, func(i, j int) bool {
+		a, b := errs[i], errs[j]
+		if a.Line != b.Line {
+			return a.Line < b.Line
+		}
+		if a.Col != b.Col {
+			return a.Col < b.Col
+		}
+		return a.Msg < b.Msg
+	})
 }
 
 func (c *checker) routine(r ast.Routine) {

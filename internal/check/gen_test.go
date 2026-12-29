@@ -678,6 +678,28 @@ end.
 	}
 }
 
+// Errors come in the order of the program, the same in every run.
+func TestErrorOrder(t *testing.T) {
+	src := `program p;
+label 4, 3, 2, 1;
+procedure z; forward;
+procedure b; forward;
+procedure a; forward;
+begin end.
+`
+	want := "[p.pas:2:7 p.pas:2:10 p.pas:2:13 p.pas:2:16 p.pas:3:11 p.pas:4:11 p.pas:5:11]"
+	for i := 0; i < 20; i++ {
+		_, errs := Generate(parseSource(t, src), nil)
+		var at []string
+		for _, e := range errs {
+			at = append(at, fmt.Sprintf("p.pas:%d:%d", e.Line, e.Col))
+		}
+		if got := fmt.Sprint(at); got != want {
+			t.Fatalf("got %s, want %s", got, want)
+		}
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
