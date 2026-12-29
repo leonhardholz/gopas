@@ -360,18 +360,20 @@ func compile(dir, bin string, sigs <-chan os.Signal) error {
 	return nil
 }
 
+// goVersion is the Go version that a translated program is written for. It is
+// set even when a newer one builds the program.
+const goVersion = "1.18"
+
+// writeModule writes src as a module to a new directory, which the caller
+// removes.
 func writeModule(src string) (string, error) {
-	ver, err := goVersion()
-	if err != nil {
-		return "", err
-	}
 	// GOTMPDIR is where the go command puts executables. A system can forbid
 	// running a file in the default place.
 	dir, err := os.MkdirTemp(os.Getenv("GOTMPDIR"), "gopas")
 	if err != nil {
 		return "", err
 	}
-	mod := "module example\n\ngo " + ver + "\n"
+	mod := "module example\n\ngo " + goVersion + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(mod), 0o644); err != nil {
 		os.RemoveAll(dir)
 		return "", err
@@ -381,21 +383,4 @@ func writeModule(src string) (string, error) {
 		return "", err
 	}
 	return dir, nil
-}
-
-// goVersion is the language version of the go command that will build the program.
-func goVersion() (string, error) {
-	out, err := exec.Command("go", "env", "GOVERSION").Output()
-	if err != nil {
-		return "", err
-	}
-	v := strings.TrimSpace(string(out))
-	v = strings.TrimPrefix(v, "go")
-	if i := strings.IndexAny(v, "-+"); i >= 0 {
-		v = v[:i]
-	}
-	if v == "" || v[0] < '0' || v[0] > '9' {
-		return "", fmt.Errorf("unrecognized go version %q", strings.TrimSpace(string(out)))
-	}
-	return v, nil
 }

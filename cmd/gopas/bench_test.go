@@ -77,17 +77,11 @@ func buildBench(t testing.TB, name string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ver, err := goVersion()
+	dir, err := writeModule(src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module bench\n\ngo "+ver+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(src), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
 	cmd := exec.Command("go", "build", "-o", "bench", ".")
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
