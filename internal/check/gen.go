@@ -1053,7 +1053,7 @@ func (g *gen) sigParts(ps []*parm) []string {
 			grp = append(grp, ps[i])
 			i++
 		}
-		elem := g.goType(scalarOf(grp[0].typ))
+		elem := g.goType(grp[0].schema.leaf())
 		for _, q := range grp {
 			name := g.valName(q.name)
 			if g.copies(q) {
@@ -1082,7 +1082,7 @@ func (g *gen) prologue(ps []*parm) {
 			continue
 		}
 		g.use(runtime.PartMem)
-		elem := g.goType(scalarOf(p.typ))
+		elem := g.goType(p.schema.leaf())
 		n := g.sizeExpr(p.bounds)
 		buf := "_buf" + g.valName(p.name)
 		nn := "_n" + g.valName(p.name)
@@ -1498,24 +1498,28 @@ func (g *gen) assignArray(left, right ast.Expr) bool {
 		return false
 	}
 	g.use(runtime.PartMem)
-	g.line("rtMove(%s, %s, int(%s))", g.elemPtr(rv), g.elemPtr(lv), g.viewCount(lv))
+	schema := lv.conf
+	if schema == nil {
+		schema = rv.conf
+	}
+	g.line("rtMove(%s, %s, int(%s))", g.elemPtr(rv, schema), g.elemPtr(lv, schema), g.viewCount(lv, schema))
 	return true
 }
 
-func (g *gen) elemPtr(v arrView) string {
+func (g *gen) elemPtr(v arrView, schema *confSchema) string {
 	if v.conf != nil {
 		return v.place
 	}
-	return "&(" + zeros(v.place, v.typ) + ")"
+	return "&(" + v.place + strings.Repeat("[0]", schema.depth()) + ")"
 }
 
-func (g *gen) viewCount(v arrView) string {
+func (g *gen) viewCount(v arrView, schema *confSchema) string {
 	if v.conf != nil {
 		return g.sizeExpr(v.bnds)
 	}
 	n := 1
 	t := v.typ
-	for {
+	for i := schema.depth(); i > 0; i-- {
 		a, ok := t.(*arrayType)
 		if !ok {
 			break
@@ -1753,7 +1757,7 @@ func (g *gen) callArgs(ps []*parm, args []ast.Expr) []string {
 			if ai >= len(args) {
 				break
 			}
-			ptr, dyn, nums := g.scalarPtr(args[ai])
+			ptr, dyn, nums := g.elemsOf(args[ai], q.schema)
 			out = append(out, ptr)
 			if gi == 0 {
 				if dyn != nil {
@@ -2618,7 +2622,7 @@ func (g *gen) stepIndex(v arrView, ix ast.Expr) arrView {
 		diff := fmt.Sprintf("rtIdx(%s, %s, %s, %t)", g.asIntExpr(ix), lo, hi, g.opt.Range)
 		stride := g.confStride(a.elem, v.bnds[2:])
 		ptr := fmt.Sprintf("rtElem(%s, (%s)*int(%s))", v.place, diff, stride)
-		if _, ok := a.elem.(*arrayType); ok {
+		if v.conf.nested != nil {
 			return arrView{place: ptr, typ: a.elem, conf: v.conf.nested, bnds: v.bnds[2:]}
 		}
 		return arrView{place: "(*" + ptr + ")", typ: a.elem}
@@ -2642,9 +2646,13 @@ func (g *gen) confStride(t Type, bnds []*obj) string {
 	return fmt.Sprintf("(((%s)-(%s)+1)*(%s))", hi, lo, g.confStride(a.elem, bnds[2:]))
 }
 
-func (g *gen) scalarPtr(e ast.Expr) (ptr string, dyn []string, nums []int64) {
+// elemsOf is the actual parameter e of a conformant array with that schema:
+// a pointer to its first element, and its bounds, which are expressions when
+// it is a conformant array itself. An element is what follows the last of in
+// the schema, and it can be an array too.
+func (g *gen) elemsOf(e ast.Expr, schema *confSchema) (ptr string, dyn []string, nums []int64) {
 	if p, ok := e.(*ast.Paren); ok {
-		return g.scalarPtr(p.X)
+		return g.elemsOf(p.X, schema)
 	}
 	if s, ok := e.(*ast.Str); ok && len(s.Value) != 1 {
 		n := len(s.Value)
@@ -2659,9 +2667,9 @@ func (g *gen) scalarPtr(e ast.Expr) (ptr string, dyn []string, nums []int64) {
 		}
 		return v.place, dyn, nil
 	}
-	ptr = "&(" + zeros(v.place, v.typ) + ")"
+	ptr = g.elemPtr(v, schema)
 	t := v.typ
-	for {
+	for i := schema.depth(); i > 0; i-- {
 		a, ok := t.(*arrayType)
 		if !ok {
 			break
@@ -2675,17 +2683,6 @@ func (g *gen) scalarPtr(e ast.Expr) (ptr string, dyn []string, nums []int64) {
 		t = a.elem
 	}
 	return ptr, nil, nums
-}
-
-func zeros(place string, t Type) string {
-	for {
-		a, ok := t.(*arrayType)
-		if !ok {
-			return place
-		}
-		place += "[0]"
-		t = a.elem
-	}
 }
 
 func (g *gen) cast(src, dst Type, expr string) string {
@@ -2810,14 +2807,21 @@ func (g *gen) typ(t ast.Type) Type {
 	return invalid
 }
 
-func scalarOf(t Type) Type {
-	for {
-		a, ok := t.(*arrayType)
-		if !ok {
-			return t
-		}
-		t = a.elem
+// depth is the number of index types in the schema.
+func (s *confSchema) depth() int {
+	n := 0
+	for ; s != nil; s = s.nested {
+		n++
 	}
+	return n
+}
+
+// leaf is the type of the elements.
+func (s *confSchema) leaf() Type {
+	for s.nested != nil {
+		s = s.nested
+	}
+	return s.elem
 }
 
 func isSetType(t Type) bool {

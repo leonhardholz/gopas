@@ -580,6 +580,47 @@ func TestDivisionByConstantZero(t *testing.T) {
 	}
 }
 
+// The elements of a conformant array can be arrays of a fixed length.
+func TestConformantRows(t *testing.T) {
+	src := `program p(output);
+type row = array [1..3] of integer;
+  name = packed array [1..4] of char;
+  rows = array [1..2] of row;
+  cube = array [0..1, 1..2] of row;
+var x: rows; r: row; n: array [1..2] of name; c: cube; i: integer;
+procedure set1(var r: row); begin r[1] := 5 end;
+procedure change(var a: array [l..h: integer] of row);
+begin
+  a[l][2] := 7; a[h, 3] := a[l, 2] + 1; set1(a[h]);
+  r := a[h]; r[2] := 4; a[l] := r
+end;
+procedure nested(var a: array [l..h: integer] of row); begin change(a) end;
+function total(a: array [l..h: integer] of row): integer;
+var i, s: integer;
+begin
+  s := 0; x[1][1] := 100;
+  for i := l to h do begin a[i][1] := a[i][1] + 1; s := s + a[i][1] end;
+  total := s
+end;
+procedure names(a: array [l..h: integer] of name);
+var i: integer;
+begin for i := l to h do write(a[i], ' ', a[i][4], ' ', a[i] < 'bob ', ' ') end;
+procedure deep(var a: array [l..h: integer; m..n: integer] of row);
+begin a[h][n][3] := 9; a[l, m] := a[h, n]; write(a[l][m][3]:1, h - l:2, n - m:2) end;
+begin
+  nested(x);
+  for i := 1 to 3 do write(x[1][i]:1, x[2][i]:2, ' ');
+  writeln(total(x):1, x[1][1]:4, x[2][1]:2);
+  n[1] := 'anna'; n[2] := 'carl'; names(n); writeln;
+  deep(c); writeln(c[0, 1][3]:2)
+end.
+`
+	want := "5 5 4 0 8 8 12 100 5\nanna a  TRUE carl l FALSE \n9 1 1 9\n"
+	if got := runGenerated(t, src); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
