@@ -633,6 +633,83 @@ end.
 	}
 }
 
+// A goto inside one routine is a Go goto. Go rejects a jump over a declaration
+// and a label that is not used, so both must not appear in the output.
+func TestLocalGoto(t *testing.T) {
+	src := `program p(output);
+label 1, 2, 3, 4, 5, 6, 7;
+type rec = record x: integer end;
+var
+  i, n: integer;
+  a: array [1..3] of rec;
+  s: packed array [1..2] of char;
+procedure nested;
+label 1, 2;
+var k: integer;
+  procedure inner;
+  label 1;
+  begin
+    goto 1;
+    write('bad');
+    1: goto 2
+  end;
+begin
+  k := 0;
+  1: k := k + 1;
+  if k < 3 then goto 1;
+  inner;
+  write('bad');
+  2: write('k', k:1)
+end;
+begin
+  goto 1;
+  with a[1] do x := 9;
+  s := 'no';
+  for i := 1 to 3 do write('bad');
+  1: with a[1] do x := 1;
+  for i := 1 to 3 do
+    begin
+      if i = 2 then goto 2;
+      write(i:1);
+      2:
+    end;
+  n := 0;
+  repeat
+    n := n + 1;
+    if n = 2 then goto 3;
+    write('r', n:1);
+    3:
+  until n = 3;
+  while true do
+    with a[1] do
+      begin
+        x := x + 1;
+        if x > 4 then goto 4
+      end;
+  4: write('x', a[1].x:1);
+  if n = 0 then
+  else 6: case n of
+    3: begin n := 2; goto 6 end;
+    2: write('c')
+  end;
+  7: nested;
+  goto 5;
+  write('bad');
+  5: writeln
+end.
+`
+	out, errs := Generate(parseSource(t, src), nil)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if !strings.Contains(out, "goto l4") || strings.Contains(out, "l7:") {
+		t.Fatalf("unexpected labels\n%s", out)
+	}
+	if got := runGenerated(t, src); got != "13r1r3x5ck3\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 // A goto out of a function takes effect wherever the function is called.
 func TestGotoOutOfExpression(t *testing.T) {
 	uses := []string{

@@ -43,7 +43,7 @@ func Generate(p *ast.Program, opt *Options) (string, []Error) {
 	if len(c.errs) > 0 {
 		return "", c.errs
 	}
-	g := &gen{c: c, strs: map[int]bool{}, withTmp: map[ast.Expr]string{}}
+	g := &gen{b: &strings.Builder{}, c: c, strs: map[int]bool{}, withTmp: map[ast.Expr]string{}}
 	if opt != nil {
 		g.opt = *opt
 	}
@@ -69,7 +69,7 @@ func Generate(p *ast.Program, opt *Options) (string, []Error) {
 type gen struct {
 	c        *checker
 	opt      Options
-	b        strings.Builder
+	b        *strings.Builder
 	ind      int
 	n        int
 	tn       int
@@ -84,11 +84,11 @@ type gen struct {
 	emitted  map[*obj]bool
 	taken    map[string]bool
 	enumName map[enumKey]string
-	loop     string
-	pc       string
 	fn       *obj
 	depth    int
 	frames   []*labFrame
+	labels   []string        // labels that the current block declares
+	jumps    map[string]bool // labels that the current block jumps to
 	ready    []*labFrame
 	frameAt  int
 	resName  map[*obj]string
@@ -140,7 +140,7 @@ func (g *gen) line(format string, args ...any) {
 	if len(args) == 0 {
 		g.b.WriteString(format)
 	} else {
-		fmt.Fprintf(&g.b, format, args...)
+		fmt.Fprintf(g.b, format, args...)
 	}
 	g.b.WriteByte('\n')
 }
@@ -254,22 +254,27 @@ func (g *gen) block(b blk) {
 
 func (g *gen) finish(b blk) {
 	frames := g.collectFrames(b.body)
-	for _, f := range frames {
-		g.line("var %s int = %d", f.pc, f.first)
-	}
-	g.frames = append(g.frames, frames...)
 	if len(frames) > 0 && labeled(b.body) {
 		// Only labels of the block's own statement list can be reached
 		// from a nested routine, and that list has the first frame.
-		frames[0].far = jumpsInto(b.routines, b.labels)
+		f := frames[0]
+		f.far = jumpsInto(b.routines, b.labels)
+		if f.far {
+			g.line("var %s int = %d", f.pc, f.first)
+		}
 	}
+	g.frames = append(g.frames, frames...)
+	savedLabels, savedJumps := g.labels, g.jumps
+	g.labels, g.jumps = b.labels, map[string]bool{}
+	eachGoto(b.body, func(l string) { g.jumps[l] = true })
 	savedReady, savedAt := g.ready, g.frameAt
 	g.ready, g.frameAt = frames, 0
 	g.emitRoutines(b.routines)
-	g.statements(b.body, b.labels)
+	g.statements(b.body)
 	g.discardUses()
 	g.frames = g.frames[:len(g.frames)-len(frames)]
 	g.ready, g.frameAt = savedReady, savedAt
+	g.labels, g.jumps = savedLabels, savedJumps
 	if b.result != nil {
 		g.line("return %s", g.resultVar(g.fn))
 	}
@@ -297,7 +302,9 @@ func jumpsInto(routines []ast.Routine, labels []string) bool {
 		if len(visible) == 0 {
 			continue
 		}
-		if hasGoto(body, visible) || jumpsInto(nested, visible) {
+		found := false
+		eachGoto(body, func(l string) { found = found || hasLabel(visible, l) })
+		if found || jumpsInto(nested, visible) {
 			return true
 		}
 	}
@@ -313,36 +320,32 @@ func hasLabel(labels []string, l string) bool {
 	return false
 }
 
-func hasGoto(body []ast.Stmt, labels []string) bool {
+// eachGoto calls f with the label of every goto in body.
+func eachGoto(body []ast.Stmt, f func(label string)) {
 	for _, s := range body {
-		found := false
 		switch s := s.(type) {
 		case *ast.Goto:
-			found = hasLabel(labels, s.Label)
+			f(s.Label)
 		case *ast.Labeled:
-			found = hasGoto([]ast.Stmt{s.Stmt}, labels)
+			eachGoto([]ast.Stmt{s.Stmt}, f)
 		case *ast.Compound:
-			found = hasGoto(s.Body, labels)
+			eachGoto(s.Body, f)
 		case *ast.If:
-			found = hasGoto([]ast.Stmt{s.Then, s.Else}, labels)
+			eachGoto([]ast.Stmt{s.Then, s.Else}, f)
 		case *ast.While:
-			found = hasGoto([]ast.Stmt{s.Body}, labels)
+			eachGoto([]ast.Stmt{s.Body}, f)
 		case *ast.Repeat:
-			found = hasGoto(s.Body, labels)
+			eachGoto(s.Body, f)
 		case *ast.For:
-			found = hasGoto([]ast.Stmt{s.Body}, labels)
+			eachGoto([]ast.Stmt{s.Body}, f)
 		case *ast.Case:
 			for _, arm := range s.Arms {
-				found = found || hasGoto([]ast.Stmt{arm.Stmt}, labels)
+				eachGoto([]ast.Stmt{arm.Stmt}, f)
 			}
 		case *ast.With:
-			found = hasGoto([]ast.Stmt{s.Body}, labels)
-		}
-		if found {
-			return true
+			eachGoto([]ast.Stmt{s.Body}, f)
 		}
 	}
-	return false
 }
 
 // pushUses starts a routine's list of names Go requires to be read.
@@ -1546,7 +1549,7 @@ func (g *gen) sizeExpr(b []*obj) string {
 	return strings.Join(parts, "*")
 }
 
-func (g *gen) statements(body []ast.Stmt, labels []string) {
+func (g *gen) statements(body []ast.Stmt) {
 	if !labeled(body) {
 		for _, s := range body {
 			g.stmt(s)
@@ -1563,21 +1566,19 @@ func (g *gen) statements(body []ast.Stmt, labels []string) {
 	}
 	f := g.ready[g.frameAt]
 	g.frameAt++
-	id, loop := f.pc, f.loop
-	prevLoop, prevPC := g.loop, g.pc
-	g.loop, g.pc = loop, id
-	// The counter stays on the last label reached. A loop, or any other
-	// path that enters this list again, has to start at the first segment.
-	// A goto continues at the loop label below and does not pass this reset.
-	g.line("%s = %d", id, f.first)
-	if f.far {
-		// A jump from a nested routine ends this function early. It then
-		// runs again and continues at the label.
-		g.use(runtime.PartGoto)
-		g.line("for !func() (_done bool) {")
-		g.ind++
-		g.line("defer rtLand(&%s)", id)
+	if !f.far {
+		for _, s := range body {
+			g.listed(s)
+		}
+		return
 	}
+	// A nested routine jumps to a label here. The jump arrives as a panic, so
+	// the list has to be entered again at the label, which goto cannot do.
+	id, loop := f.pc, f.loop
+	g.use(runtime.PartGoto)
+	g.line("for !func() (_done bool) {")
+	g.ind++
+	g.line("defer rtLand(&%s)", id)
 	g.line("%s:", loop)
 	g.line("for {")
 	g.ind++
@@ -1605,14 +1606,59 @@ func (g *gen) statements(body []ast.Stmt, labels []string) {
 	g.line("}")
 	g.ind--
 	g.line("}")
-	if f.far {
-		g.line("return true")
-		g.ind--
-		g.line("}() {")
-		g.line("}")
+	g.line("return true")
+	g.ind--
+	g.line("}() {")
+	g.line("}")
+}
+
+// listed is one statement of a list that has a label or a goto. Go does not
+// allow a goto over a declaration in the same block, so a statement that
+// declares a temporary gets its own block.
+func (g *gen) listed(s ast.Stmt) {
+	if lab, ok := s.(*ast.Labeled); ok {
+		g.label(lab.Label)
+		s = lab.Stmt
 	}
-	g.loop, g.pc = prevLoop, prevPC
-	_ = labels
+	outer := g.b
+	g.b = &strings.Builder{}
+	g.stmt(s)
+	text := g.b.String()
+	g.b = outer
+	if declares(text, g.ind) {
+		g.line("{")
+		g.b.WriteString(text)
+		g.line("}")
+		return
+	}
+	g.b.WriteString(text)
+}
+
+// label emits a label. Go rejects one that no goto uses.
+func (g *gen) label(l string) {
+	if g.jumps[l] {
+		g.line("l%s:", l)
+	}
+}
+
+// declares reports that text has a declaration at indentation ind.
+func declares(text string, ind int) bool {
+	tabs := strings.Repeat("\t", ind)
+	for _, line := range strings.Split(text, "\n") {
+		if !strings.HasPrefix(line, tabs) {
+			continue
+		}
+		line = line[ind:]
+		if strings.HasPrefix(line, "var ") {
+			return true
+		}
+		// A temporary is an underscore name, and nothing else at the start
+		// of a line is followed by :=.
+		if i := strings.IndexByte(line, ' '); i > 0 && strings.HasPrefix(line[i:], " := ") {
+			return true
+		}
+	}
+	return false
 }
 
 type seg struct {
@@ -1750,7 +1796,7 @@ func (g *gen) stmt(s ast.Stmt) {
 	case *ast.Compound:
 		g.line("{")
 		g.ind++
-		g.statements(s.Body, nil)
+		g.statements(s.Body)
 		g.ind--
 		g.line("}")
 	case *ast.If:
@@ -1774,7 +1820,7 @@ func (g *gen) stmt(s ast.Stmt) {
 	case *ast.Repeat:
 		g.line("for {")
 		g.ind++
-		g.statements(s.Body, nil)
+		g.statements(s.Body)
 		g.line("if %s {", g.value(s.Cond))
 		g.ind++
 		g.line("break")
@@ -1796,33 +1842,14 @@ func (g *gen) stmt(s ast.Stmt) {
 // labeledStmt is a label on one statement, such as the else branch
 // 6: case ... of false: goto 6. A statement list owns its own labels.
 func (g *gen) labeledStmt(s *ast.Labeled) {
-	n, err := strconv.Atoi(s.Label)
-	if err != nil {
-		g.stmt(s.Stmt)
-		return
+	g.label(s.Label)
+	// The frame is here only while the statement is generated, because a goto
+	// from outside may not enter it.
+	if n, err := strconv.Atoi(s.Label); err == nil {
+		g.frames = append(g.frames, &labFrame{depth: g.depth, labels: map[int]bool{n: true}})
+		defer func() { g.frames = g.frames[:len(g.frames)-1] }()
 	}
-	f := &labFrame{
-		pc:     fmt.Sprintf("_pc%d", g.n),
-		loop:   fmt.Sprintf("_L%d", g.n),
-		first:  n,
-		depth:  g.depth,
-		labels: map[int]bool{n: true},
-	}
-	g.n++
-	g.frames = append(g.frames, f)
-	prevLoop, prevPC := g.loop, g.pc
-	g.loop, g.pc = f.loop, f.pc
-	g.line("var %s = %d", f.pc, n)
-	g.line("%s:", f.loop)
-	g.line("for {")
-	g.ind++
 	g.stmt(s.Stmt)
-	g.line("break %s", f.loop)
-	g.ind--
-	g.line("}")
-	g.line("_ = %s", f.pc)
-	g.loop, g.pc = prevLoop, prevPC
-	g.frames = g.frames[:len(g.frames)-1]
 }
 
 func (g *gen) gotoStmt(s *ast.Goto) {
@@ -1831,24 +1858,26 @@ func (g *gen) gotoStmt(s *ast.Goto) {
 		g.errf("goto %s is not in a labeled block", s.Label)
 		return
 	}
-	var target *labFrame
+	own := hasLabel(g.labels, s.Label)
 	for i := len(g.frames) - 1; i >= 0; i-- {
-		if g.frames[i].labels[n] {
-			target = g.frames[i]
-			break
+		f := g.frames[i]
+		if !f.labels[n] || own != (f.depth == g.depth) {
+			continue
 		}
-	}
-	if target == nil {
-		g.errf("goto %s is not in a labeled block", s.Label)
+		if !own {
+			g.use(runtime.PartGoto)
+			g.line("rtJump(&%s, %d)", f.pc, n)
+			return
+		}
+		if f.far {
+			g.line("%s = %d", f.pc, n)
+			g.line("continue %s", f.loop)
+			return
+		}
+		g.line("goto l%s", s.Label)
 		return
 	}
-	if target.depth == g.depth {
-		g.line("%s = %d", target.pc, n)
-		g.line("continue %s", target.loop)
-		return
-	}
-	g.use(runtime.PartGoto)
-	g.line("rtJump(&%s, %d)", target.pc, n)
+	g.errf("goto %s is not in a labeled block", s.Label)
 }
 
 func (g *gen) resultVar(o *obj) string {
