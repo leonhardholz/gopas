@@ -88,6 +88,8 @@ gopas -b calc examples/calc.pas
 ./calc < examples/calc.in
 ```
 
+A larger program is the [Star Trek game](https://github.com/samiam95124/Pascal-P6/blob/master/sample_programs/startrek.pas) that comes with Pascal-P6. gopas translates it without a change.
+
 ## Build
 
 Go 1.18 or later.
