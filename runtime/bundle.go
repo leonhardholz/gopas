@@ -9,11 +9,12 @@ import (
 	"go/printer"
 	"go/token"
 	"go/types"
+	"path"
 	"strings"
 )
 
 // Bundle copies the selected pieces of this package into prog, which must be
-// a package-main program. Exported runtime names gain an rt prefix, so rtText
+// a package-main program. Package-level runtime names gain an rt prefix, so rtText
 // is this package's Text. prog calls those names directly and does not import
 // github.com/leonhardholz/gopas/runtime.
 func Bundle(prog string, part Part) (string, error) {
@@ -37,7 +38,7 @@ func Bundle(prog string, part Part) (string, error) {
 		}
 		files = append(files, f)
 	}
-	if err := prefixExported(fset, files); err != nil {
+	if err := prefixNames(fset, files); err != nil {
 		return "", err
 	}
 	rt := merge(files)
@@ -103,9 +104,10 @@ func injectCleanup(src string) string {
 	return src[:j] + "\n\tdefer rtCleanup()\n" + src[j:]
 }
 
-// prefixExported renames exported package-level declarations to rtName and
-// updates every use of those declarations. Methods keep their names.
-func prefixExported(fset *token.FileSet, files []*ast.File) error {
+// prefixNames renames package-level declarations to rtName and updates every
+// use of those declarations. The letter after rt is upper case, and a name from
+// a Pascal program has none, so the two cannot clash. Methods keep their names.
+func prefixNames(fset *token.FileSet, files []*ast.File) error {
 	info := &types.Info{
 		Defs: make(map[*ast.Ident]types.Object),
 		Uses: make(map[*ast.Ident]types.Object),
@@ -115,8 +117,9 @@ func prefixExported(fset *token.FileSet, files []*ast.File) error {
 		return err
 	}
 	names := map[types.Object]string{}
+	taken := map[string]bool{}
 	for _, obj := range info.Defs {
-		if obj == nil || obj.Parent() != pkg.Scope() || !obj.Exported() {
+		if obj == nil || obj.Parent() != pkg.Scope() {
 			continue
 		}
 		if fn, ok := obj.(*types.Func); ok {
@@ -126,7 +129,12 @@ func prefixExported(fset *token.FileSet, files []*ast.File) error {
 				continue
 			}
 		}
-		names[obj] = "rt" + obj.Name()
+		name := "rt" + strings.ToUpper(obj.Name()[:1]) + obj.Name()[1:]
+		if taken[name] {
+			return fmt.Errorf("two runtime names become %s", name)
+		}
+		taken[name] = true
+		names[obj] = name
 	}
 	rename := func(id *ast.Ident, obj types.Object) {
 		if neu, ok := names[obj]; ok {
@@ -140,4 +148,25 @@ func prefixExported(fset *token.FileSet, files []*ast.File) error {
 		rename(id, obj)
 	}
 	return nil
+}
+
+// Imports lists the package names that the runtime may import into a program.
+func Imports() []string {
+	srcs, _ := sources(^Part(0))
+	seen := map[string]bool{}
+	var out []string
+	for _, src := range srcs {
+		f, err := parser.ParseFile(token.NewFileSet(), "", src, parser.ImportsOnly)
+		if err != nil {
+			panic(err)
+		}
+		for _, im := range f.Imports {
+			name := path.Base(strings.Trim(im.Path.Value, `"`))
+			if !seen[name] {
+				seen[name] = true
+				out = append(out, name)
+			}
+		}
+	}
+	return out
 }

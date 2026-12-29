@@ -438,8 +438,13 @@ func (g *gen) hoist(name string) string {
 	return n
 }
 
+// reserveRuntime keeps global names away from func main and the imports.
 func (g *gen) reserveRuntime() {
-	for _, n := range runtimeNames {
+	// Other runtime names have an upper-case letter, which no name from a
+	// Pascal program has.
+	g.reserve("main")
+	g.reserve("init")
+	for _, n := range runtime.Imports() {
 		g.reserve(n)
 	}
 }
@@ -579,13 +584,6 @@ func (g *gen) reserve(name string) {
 		g.taken = map[string]bool{}
 	}
 	g.taken[g.goName(name)] = true
-}
-
-// runtimeNames are package-level names the bundled runtime keeps.
-// A lifted routine must not reuse them, or func main.
-var runtimeNames = []string{
-	"main", "init", "store", "remember", "openStore", "fill", "pad",
-	"fitScientific", "signedSci", "structField", "writeVal", "readVal",
 }
 
 func (g *gen) nameLifted(rs []ast.Routine) {
@@ -3403,5 +3401,5 @@ var reserved = map[string]bool{
 	"copy": true, "delete": true, "imag": true, "len": true, "make": true,
 	"max": true, "min": true, "new": true, "panic": true, "print": true,
 	"println": true, "real": true, "recover": true, "nil": true, "iota": true,
-	"rt": true,
+	"rt": true, "unsafe": true, // unsafe is used in the program itself
 }

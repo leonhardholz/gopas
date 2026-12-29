@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/leonhardholz/gopas/runtime"
 )
 
 func TestRuntimeImports(t *testing.T) {
@@ -365,6 +367,46 @@ end.
 }
 
 // The argument of sqr is evaluated once, so a function in it is called once.
+// Pascal names may be those of the runtime, its imports, or Go itself.
+func TestNamesDoNotClash(t *testing.T) {
+	names := append(runtime.Imports(), "main", "init", "live", "store", "fill", "pad",
+		"text1", "rtlive", "string", "len", "func", "panic")
+	var b strings.Builder
+	b.WriteString("program p(output);\nvar r: real; t: file of integer;\n")
+	// Each name is a global variable, or a routine with a local of that name.
+	fmt.Fprintf(&b, "%s: integer;\n", strings.Join(names, ", "))
+	b.WriteString(`procedure q(a: array [lo..hi: integer] of char);
+var u: packed array [1..2] of char;
+`)
+	fmt.Fprintf(&b, "%s: integer;\n", strings.Join(names, ", "))
+	b.WriteString("begin\n  pack(a, 1, u);\n")
+	for _, n := range names {
+		fmt.Fprintf(&b, "  %s := 1;\n", n)
+	}
+	fmt.Fprintf(&b, "  write(u, %s:3)\nend;\n", strings.Join(names, "+"))
+	b.WriteString("procedure s; var c: array [1..2] of char; begin c[1] := 'o'; c[2] := 'k'; q(c) end;\nbegin\n")
+	for _, n := range names {
+		fmt.Fprintf(&b, "  %s := 1;\n", n)
+	}
+	b.WriteString("  r := sin(0.0); rewrite(t); write(t, 1); s;\n")
+	fmt.Fprintf(&b, "  writeln(%s:3)\nend.\n", strings.Join(names, "+"))
+	want := fmt.Sprintf("ok%3d%3d\n", len(names), len(names))
+	if got := runGenerated(t, b.String()); got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+
+	b.Reset()
+	b.WriteString("program p(output);\n")
+	for _, n := range names {
+		fmt.Fprintf(&b, "procedure %s; begin write('.') end;\n", n)
+	}
+	fmt.Fprintf(&b, "begin %s; writeln end.\n", strings.Join(names, "; "))
+	want = strings.Repeat(".", len(names)) + "\n"
+	if got := runGenerated(t, b.String()); got != want {
+		t.Fatalf("routines: got %q want %q", got, want)
+	}
+}
+
 func TestSqrEvaluatesOnce(t *testing.T) {
 	src := `program p(output);
 var n: integer;
