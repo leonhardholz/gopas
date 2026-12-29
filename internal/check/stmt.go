@@ -316,7 +316,6 @@ func (c *checker) read(s *ast.Read) {
 			if !op.vr && !isInvalid(op.typ) {
 				c.errorf(ErrReadVar)
 			}
-			c.walkComponent(v, true)
 			h := host(op.typ)
 			if !isInvalid(op.typ) && h != integerType && h != realType && h != charType {
 				c.errorf(ErrReadType)
@@ -339,7 +338,6 @@ func (c *checker) read(s *ast.Read) {
 		if !op.vr && !isInvalid(op.typ) {
 			c.errorf(ErrReadVar)
 		}
-		c.forbidComponent(v)
 		if !assignCompat(op.typ, ft.elem) {
 			c.errorf(ErrReadMismatch)
 		}
@@ -727,15 +725,6 @@ func (c *checker) threatObj(o *obj) {
 	}
 }
 
-// forbidComponent rejects a variable parameter that is a tag field or a
-// component of a packed variable. A file or a pointer still has its own
-// identity inside a packed structure; new and reset receive those in the
-// ISO acceptance test. readChar allows one character of a string type,
-// which textfile read accepts.
-func (c *checker) forbidComponent(e ast.Expr) {
-	c.walkComponent(e, false)
-}
-
 func packedCarrier(t Type) bool {
 	if isFile(t) {
 		return true
@@ -744,7 +733,11 @@ func packedCarrier(t Type) bool {
 	return ok
 }
 
-func (c *checker) walkComponent(e ast.Expr, readChar bool) {
+// forbidComponent rejects a variable parameter that is a tag field or a
+// component of a packed variable. A file or a pointer still has its own
+// identity inside a packed structure; new and reset receive those in the
+// ISO acceptance test.
+func (c *checker) forbidComponent(e ast.Expr) {
 	if e == nil {
 		return
 	}
@@ -778,20 +771,15 @@ func (c *checker) walkComponent(e ast.Expr, readChar bool) {
 				break
 			}
 		}
-		c.walkComponent(e.Base, readChar)
+		c.forbidComponent(e.Base)
 	case *ast.Indexed:
 		if base, ok := c.raw[e.Base]; ok {
 			if a, ok := base.typ.(*arrayType); ok && a.packed && !packedCarrier(a.elem) {
-				// Textfile read may store into one character of a string.
-				// A variable parameter may not.
-				_, str := stringLen(base.typ)
-				if !str || !readChar {
-					c.errorf(ErrPackedVar)
-					return
-				}
+				c.errorf(ErrPackedVar)
+				return
 			}
 		}
-		c.walkComponent(e.Base, readChar)
+		c.forbidComponent(e.Base)
 	}
 }
 

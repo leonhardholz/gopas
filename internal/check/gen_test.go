@@ -894,6 +894,26 @@ begin for i := 1 to 2 do for j := 0 to 3 do q(m, i, j); q(m, %s) end.
 	}
 }
 
+// read stores like an assignment, so it takes components that cannot be a
+// variable parameter.
+func TestReadComponent(t *testing.T) {
+	src := `program p(input, output);
+type name = packed array [1..3] of char;
+var r: packed record i: integer; x: real; n: name end; a: packed array [1..3] of integer;
+  v: record case b: boolean of true: (k: integer); false: (y: real) end;
+  f: file of boolean; g: file of integer;
+begin
+  read(r.i, a[2], r.x, r.n[1]); read(r.n[2]); with r do read(n[3]); readln;
+  rewrite(f); write(f, true); reset(f); read(f, v.b);
+  rewrite(g); write(g, 5, 6); reset(g); read(g, r.i, a[1]);
+  writeln(r.i:1, a[1]:2, a[2]:2, r.x:4:1, r.n, v.b)
+end.
+`
+	if got := runGeneratedInput(t, src, "4 7 1.5abc\n"); got != "5 6 7 1.5abc TRUE\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
