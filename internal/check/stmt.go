@@ -467,7 +467,7 @@ func (c *checker) callObj(o *obj, args []ast.Expr, asStmt bool) Type {
 			c.errorf(ErrIsFunc, o.name)
 			return invalid
 		}
-		return c.predef(o, args, asStmt)
+		return c.predef(o, args)
 	}
 	switch o.kind {
 	case kindProc:
@@ -783,7 +783,7 @@ func (c *checker) forbidComponent(e ast.Expr) {
 	}
 }
 
-func (c *checker) predef(o *obj, args []ast.Expr, asStmt bool) Type {
+func (c *checker) predef(o *obj, args []ast.Expr) Type {
 	switch o.predef {
 	case "abs", "sqr":
 		return c.numericFunc(args, true)
@@ -877,7 +877,7 @@ func (c *checker) predefFunc(name string, args []ast.Expr) Type {
 	if o == nil {
 		return invalid
 	}
-	return c.predef(o, args, false)
+	return c.predef(o, args)
 }
 
 func (c *checker) numericFunc(args []ast.Expr, keep bool) Type {

@@ -298,7 +298,7 @@ func (c *checker) binary(e *ast.Binary) operand {
 	}
 	switch e.Op {
 	case "+", "-", "*":
-		if t, ok := c.arith(e.Op, l.typ, r.typ); ok {
+		if t, ok := arith(l.typ, r.typ); ok {
 			op := operand{typ: t}
 			if sameType(t, integerType) {
 				op.val = intOp(e.Op, l.val, r.val)
@@ -374,7 +374,7 @@ func numeric(t Type) bool {
 	return h == integerType || h == realType
 }
 
-func (c *checker) arith(op string, l, r Type) (Type, bool) {
+func arith(l, r Type) (Type, bool) {
 	li := sameType(host(l), integerType)
 	ri := sameType(host(r), integerType)
 	lr := host(l) == realType

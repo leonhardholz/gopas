@@ -2121,30 +2121,9 @@ func (g *gen) predefFun(name string, args []ast.Expr) string {
 		}
 		g.use(runtime.PartReal)
 		return "rtSqrReal(" + g.asReal(args[0]) + ")"
-	case "sin":
+	case "sin", "cos", "exp", "ln", "sqrt", "arctan", "trunc", "round":
 		g.use(runtime.PartReal)
-		return "rtSin(" + g.asReal(args[0]) + ")"
-	case "cos":
-		g.use(runtime.PartReal)
-		return "rtCos(" + g.asReal(args[0]) + ")"
-	case "exp":
-		g.use(runtime.PartReal)
-		return "rtExp(" + g.asReal(args[0]) + ")"
-	case "ln":
-		g.use(runtime.PartReal)
-		return "rtLn(" + g.asReal(args[0]) + ")"
-	case "sqrt":
-		g.use(runtime.PartReal)
-		return "rtSqrt(" + g.asReal(args[0]) + ")"
-	case "arctan":
-		g.use(runtime.PartReal)
-		return "rtArctan(" + g.asReal(args[0]) + ")"
-	case "trunc":
-		g.use(runtime.PartReal)
-		return "rtTrunc(" + g.asReal(args[0]) + ")"
-	case "round":
-		g.use(runtime.PartReal)
-		return "rtRound(" + g.asReal(args[0]) + ")"
+		return "rt" + strings.ToUpper(name[:1]) + name[1:] + "(" + g.asReal(args[0]) + ")"
 	case "ord":
 		return g.asIntExpr(args[0])
 	case "chr":
@@ -2154,20 +2133,13 @@ func (g *gen) predefFun(name string, args []ast.Expr) string {
 		return g.step(name, args[0])
 	case "odd":
 		return "((" + g.asIntExpr(args[0]) + ") & 1 != 0)"
-	case "eof":
+	case "eof", "eoln":
 		if len(args) == 0 {
 			g.use(runtime.PartText)
 		} else {
 			g.useFile(g.op(args[0]).typ)
 		}
-		return g.fileRecv(args, true) + ".Eof()"
-	case "eoln":
-		if len(args) == 0 {
-			g.use(runtime.PartText)
-		} else {
-			g.useFile(g.op(args[0]).typ)
-		}
-		return g.fileRecv(args, true) + ".Eoln()"
+		return g.fileRecv(args, true) + map[string]string{"eof": ".Eof()", "eoln": ".Eoln()"}[name]
 	default:
 		g.errf("unknown function %s", name)
 		return "0"
