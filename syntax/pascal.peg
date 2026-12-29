@@ -483,13 +483,16 @@ FieldSection <- first:Ident rest:(_ "," _ Ident)* _ ":" _ typ:Type {
 	return pin(c.pos.line, c.pos.col, &ast.Field{Names: names(first, rest), Type: typ.(ast.Type)}), nil
 }
 
-VariantPart <- "case"i ![A-Za-z0-9] _ tag:(Ident _ ":" _)? typ:Ident _ "of"i ![A-Za-z0-9] _ first:VariantArm rest:(_ ";" _ &{ return variantLabel(), nil } VariantArm)* {
+VariantPart <- "case"i ![A-Za-z0-9] _ tag:(Ident _ ":" _)? typ:PosIdent _ "of"i ![A-Za-z0-9] _ first:VariantArm rest:(_ ";" _ &{ return variantLabel(), nil } VariantArm)* {
 	name := ""
 	if tag != nil {
 		seq := tag.([]any)
 		name = seq[0].(string)
 	}
-	return pin(c.pos.line, c.pos.col, &ast.Variant{Tag: name, Type: typ.(string), Arms: variantArms(first, rest)}), nil
+	v := &ast.Variant{Tag: name, Type: typ.(*ast.Name).Ident, Arms: variantArms(first, rest)}
+	at := ast.At(typ)
+	ast.SetNamePos(v, at.Line, at.Col)
+	return pin(c.pos.line, c.pos.col, v), nil
 }
 
 VariantArm <- first:Const rest:(_ "," _ Const)* _ ":" !"=" _ "(" _ fields:FieldList _ ")" {
@@ -613,11 +616,11 @@ ConfParam <- byRef:("var"i ![A-Za-z0-9] _)? first:Ident rest:(_ "," _ Ident)* _ 
 
 ConfSchema <- PackedSchema / OpenSchema
 
-PackedSchema <- "packed"i ![A-Za-z0-9] _ "array"i ![A-Za-z0-9] _ "[" _ idx:ConfIndex _ "]" _ "of"i ![A-Za-z0-9] _ elem:Ident {
+PackedSchema <- "packed"i ![A-Za-z0-9] _ "array"i ![A-Za-z0-9] _ LBrack _ idx:ConfIndex _ RBrack _ "of"i ![A-Za-z0-9] _ elem:Ident {
 	return pin(c.pos.line, c.pos.col, &ast.ConfSchema{Packed: true, Indexes: []ast.ConfIndex{idx.(ast.ConfIndex)}, Elem: elem.(string)}), nil
 }
 
-OpenSchema <- "array"i ![A-Za-z0-9] _ "[" _ first:ConfIndex rest:(_ ";" _ ConfIndex)* _ "]" _ "of"i ![A-Za-z0-9] _ comp:ConfComponent {
+OpenSchema <- "array"i ![A-Za-z0-9] _ LBrack _ first:ConfIndex rest:(_ ";" _ ConfIndex)* _ RBrack _ "of"i ![A-Za-z0-9] _ comp:ConfComponent {
 	s := &ast.ConfSchema{Indexes: confIndexes(first, rest)}
 	switch comp := comp.(type) {
 	case *ast.ConfSchema:

@@ -275,33 +275,36 @@ func skipSpace(data []byte, i int) int {
 		switch data[i] {
 		case ' ', '\t', '\r', '\n':
 			i++
-		case '{':
-			j := i + 1
-			for j < len(data) && data[j] != '}' {
-				j++
-			}
-			if j >= len(data) {
+		case '{', '(':
+			j := commentEnd(data, i)
+			if j < 0 {
 				return i
 			}
-			i = j + 1
-		case '(':
-			if i+1 < len(data) && data[i+1] == '*' {
-				j := i + 2
-				for j+1 < len(data) && !(data[j] == '*' && data[j+1] == ')') {
-					j++
-				}
-				if j+1 >= len(data) {
-					return i
-				}
-				i = j + 2
-				continue
-			}
-			return i
+			i = j
 		default:
 			return i
 		}
 	}
 	return i
+}
+
+// commentEnd returns the index after the comment that starts at i, or -1 if
+// there is none. Either kind of start can go with either kind of end.
+func commentEnd(data []byte, i int) int {
+	if data[i] == '(' {
+		if i++; i >= len(data) || data[i] != '*' {
+			return -1
+		}
+	}
+	for i++; i < len(data); i++ {
+		if data[i] == '}' {
+			return i + 1
+		}
+		if data[i] == '*' && i+1 < len(data) && data[i+1] == ')' {
+			return i + 2
+		}
+	}
+	return -1
 }
 
 func identAt(data []byte, i int) (string, int) {

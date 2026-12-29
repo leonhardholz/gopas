@@ -1020,10 +1020,16 @@ func (c *checker) fieldList(list *ast.FieldList, rec *recordType, seen map[strin
 	if v.Tag != "" {
 		c.defineFields([]string{v.Tag})
 	}
+	restore := c.locate(v)
+	line, col := c.line, c.col
+	if p := ast.NamePos(v); p.Line != 0 {
+		c.line, c.col = p.Line, p.Col
+	}
 	tag := c.typeName(v.Type)
 	if !isInvalid(tag) && !ordinal(tag) {
 		c.errorf(ErrTagOrdinal, v.Type)
 	}
+	c.line, c.col = line, col
 	if v.Tag != "" {
 		if seen[v.Tag] {
 			c.errorf(ErrDupIdent, v.Tag)
@@ -1035,6 +1041,7 @@ func (c *checker) fieldList(list *ast.FieldList, rec *recordType, seen map[strin
 	part := &variantPart{tag: tag}
 	covered := map[int64]bool{}
 	for _, arm := range v.Arms {
+		done := c.locate(arm)
 		a := variantArm{}
 		for _, lab := range arm.Labels {
 			val := c.constant(lab)
@@ -1053,8 +1060,10 @@ func (c *checker) fieldList(list *ast.FieldList, rec *recordType, seen map[strin
 		if arm.Fields != nil {
 			a.next = c.fieldList(arm.Fields, rec, seen)
 		}
+		done()
 		part.arms = append(part.arms, a)
 	}
+	restore()
 	if !isInvalid(tag) && !covers(tag, covered) {
 		c.errorf(ErrVariantCover, v.Type)
 	}

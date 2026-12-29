@@ -1203,6 +1203,44 @@ func TestWriteWithoutValue(t *testing.T) {
 	}
 }
 
+func TestSchemaWithDigraphs(t *testing.T) {
+	src := `program p(output);
+type e = packed array (.1..2.) of char;
+var a: array (.1..2, 1..3.) of integer; s: e;
+procedure q(var x: array (.l..h: integer; m..n: integer.) of integer; y: packed array (.i..j: integer] of char);
+begin x(.l, n.) := h + n; write(x[1, 3]:1, y[2]) end;
+begin s := 'ab'; q(a, s); writeln end.
+`
+	if got := runGenerated(t, src); got != "5b\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// A comment can start with { and end with *), or the other way round.
+func TestCommentInVariantPart(t *testing.T) {
+	src := `program p(output);
+var r: record case b: boolean of true: (x: integer); false { a *) , (* b } true (**) : { ( *) (y: real) end;
+begin r.y := 1; writeln(r.y:3:1) end.
+`
+	src = strings.Replace(src, ", (* b } true", "(* b }", 1)
+	if got := runGenerated(t, src); got != "1.0\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestErrorPlaceInVariantPart(t *testing.T) {
+	for src, want := range map[string]Error{
+		"n: integer;\ncase k: nix of 1: (a: integer)":              {Code: ErrNotDeclared, Line: 2, Col: 9},
+		"n: integer;\ncase real of 1: (a: integer)":                {Code: ErrTagOrdinal, Line: 2, Col: 6},
+		"n: integer; case boolean of true: ();\nfalse: (n: char)": {Code: ErrDupIdent, Line: 2, Col: 1},
+	} {
+		errs := Check(parseSource(t, "program p; type t = record "+src+" end; begin end.\n"))
+		if len(errs) == 0 || errs[0].Code != want.Code || errs[0].Line != want.Line || errs[0].Col != want.Col {
+			t.Errorf("%s: %+v", src, errs)
+		}
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
