@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"os"
 	"strconv"
@@ -449,86 +450,89 @@ func (t *Text) ReadChar() byte {
 
 // ReadInt reads an integer, skipping leading spaces and line breaks.
 func (t *Text) ReadInt() int {
+	const most = int(^uint(0) >> 1)
 	t.skipBlank()
-	t.prepare()
-	if t.eof {
-		return 0
-	}
-	sign := 1
-	if t.buf == '+' || t.buf == '-' {
-		if t.buf == '-' {
-			sign = -1
+	sign := t.sign(nil)
+	n, found := 0, false
+	for t.prepare(); !t.eof && t.buf >= '0' && t.buf <= '9'; t.prepare() {
+		d := int(t.buf - '0')
+		if n > most/10 || n*10 > most-d {
+			b := t.digits(strconv.AppendInt(sign, int64(n), 10))
+			panic("read: " + string(b) + " is not in -maxint..maxint")
 		}
+		n = n*10 + d
+		found = true
 		t.advance()
-		t.prepare()
 	}
-	var n int
-	digits := false
-	for !t.eof && t.buf >= '0' && t.buf <= '9' {
-		digits = true
-		n = n*10 + int(t.buf-'0')
-		t.advance()
-		t.prepare()
+	if !found {
+		t.badNumber(sign, "an integer")
 	}
-	if !digits {
-		return 0
+	if len(sign) > 0 && sign[0] == '-' {
+		return -n
 	}
-	return sign * n
+	return n
 }
 
 // ReadReal reads a real, skipping leading spaces and line breaks.
 func (t *Text) ReadReal() float64 {
 	t.skipBlank()
-	t.prepare()
-	if t.eof {
-		return 0
+	b := t.sign(nil)
+	b = t.digits(b)
+	if t.next('.') {
+		b = t.digits(t.take(b))
 	}
-	var b strings.Builder
-	if t.buf == '+' || t.buf == '-' {
-		b.WriteByte(t.buf)
-		t.advance()
-		t.prepare()
+	if len(b) > 0 && (t.next('e') || t.next('E')) {
+		b = t.digits(t.sign(t.take(b)))
 	}
-	sawDigit := false
-	sawDot := false
-	for !t.eof {
-		c := t.buf
-		switch {
-		case c >= '0' && c <= '9':
-			sawDigit = true
-		case c == '.' && !sawDot:
-			sawDot = true
-		case (c == 'e' || c == 'E') && sawDigit:
-			b.WriteByte(c)
-			t.advance()
-			t.prepare()
-			if !t.eof && (t.buf == '+' || t.buf == '-') {
-				b.WriteByte(t.buf)
-				t.advance()
-				t.prepare()
-			}
-			for !t.eof && t.buf >= '0' && t.buf <= '9' {
-				b.WriteByte(t.buf)
-				t.advance()
-				t.prepare()
-			}
-			goto parsed
-		default:
-			goto parsed
-		}
-		b.WriteByte(c)
-		t.advance()
-		t.prepare()
-	}
-parsed:
-	if !sawDigit {
-		return 0
-	}
-	x, err := strconv.ParseFloat(b.String(), 64)
-	if err != nil {
-		return 0
+	s := string(b)
+	x, err := strconv.ParseFloat(s, 64)
+	switch {
+	case errors.Is(err, strconv.ErrRange):
+		panic("read: " + s + " is too large for a real")
+	case err != nil:
+		t.badNumber(b, "a real")
 	}
 	return x
+}
+
+// next reports that c is the next character of the line.
+func (t *Text) next(c byte) bool {
+	t.prepare()
+	return !t.eof && !t.line && t.buf == c
+}
+
+// take appends the next character to b and moves past it.
+func (t *Text) take(b []byte) []byte {
+	t.prepare()
+	b = append(b, t.buf)
+	t.advance()
+	return b
+}
+
+func (t *Text) sign(b []byte) []byte {
+	if t.next('+') || t.next('-') {
+		b = t.take(b)
+	}
+	return b
+}
+
+func (t *Text) digits(b []byte) []byte {
+	for t.prepare(); !t.eof && t.buf >= '0' && t.buf <= '9'; t.prepare() {
+		b = t.take(b)
+	}
+	return b
+}
+
+// badNumber stops the program. b was read, and the rest of the word is added
+// to it for the message.
+func (t *Text) badNumber(b []byte, want string) {
+	for t.prepare(); !t.eof && !t.line && t.buf != ' ' && t.buf != '\t' && len(b) < 20; t.prepare() {
+		b = t.take(b)
+	}
+	if len(b) == 0 {
+		panic("read: end of file, but " + want + " is expected")
+	}
+	panic("read: " + strconv.Quote(string(b)) + " is not " + want)
 }
 
 func (t *Text) skipBlank() {

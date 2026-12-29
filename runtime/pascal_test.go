@@ -3,8 +3,10 @@ package runtime
 import (
 	"bufio"
 	"bytes"
+	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -352,5 +354,49 @@ func TestFileRecord(t *testing.T) {
 	second := f.Read()
 	if first.n != 7 || !first.b || second.n != 8 || second.b || !f.Eof() {
 		t.Fatalf("%+v %+v eof %v", first, second, f.Eof())
+	}
+}
+
+func TestReadNumbers(t *testing.T) {
+	big := strconv.Itoa(MaxInt)
+	for _, c := range []struct {
+		in, want string
+		real     bool
+	}{
+		{in: "  -5\n", want: "-5"},
+		{in: "\n\t+12abc", want: "12"},
+		{in: "3.7", want: "3"},
+		{in: big, want: big},
+		{in: "-" + big, want: "-" + big},
+		{in: "x\n", want: `read: "x" is not an integer`},
+		{in: "+ 5", want: `read: "+" is not an integer`},
+		{in: "-x1 2", want: `read: "-x1" is not an integer`},
+		{in: " \n", want: "read: end of file, but an integer is expected"},
+		{in: big + "0", want: "read: " + big + "0 is not in -maxint..maxint"},
+		{in: "-1e+3", want: "-1000", real: true},
+		{in: ".5", want: "0.5", real: true},
+		{in: "1.\n", want: "1", real: true},
+		{in: "1.5.2", want: "1.5", real: true},
+		{in: "1e-999", want: "0", real: true},
+		{in: "1e\n", want: `read: "1e" is not a real`, real: true},
+		{in: ".\n", want: `read: "." is not a real`, real: true},
+		{in: "1e999", want: "read: 1e999 is too large for a real", real: true},
+		{in: "", want: "read: end of file, but a real is expected", real: true},
+	} {
+		f := Text{br: bufio.NewReader(strings.NewReader(c.in))}
+		got := func() (s string) {
+			defer func() {
+				if r := recover(); r != nil {
+					s = fmt.Sprint(r)
+				}
+			}()
+			if c.real {
+				return fmt.Sprint(f.ReadReal())
+			}
+			return strconv.Itoa(f.ReadInt())
+		}()
+		if got != c.want {
+			t.Errorf("%q: got %s, want %s", c.in, got, c.want)
+		}
 	}
 }
