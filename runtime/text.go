@@ -193,6 +193,13 @@ func (t *Text) Put() {
 	t.write(string([]byte{t.Buf}))
 }
 
+// Cur is the buffer variable. The next character is read from the file only
+// now, so a program does not wait for input before it needs it.
+func (t *Text) Cur() *byte {
+	t.prepare()
+	return &t.Buf
+}
+
 // Get advances to the next character. The buffer variable then holds it,
 // or a space when the file is at the end of a line.
 func (t *Text) Get() {

@@ -287,6 +287,58 @@ end.
 	cmd.Wait()
 }
 
+// The buffer variable of a text file holds the next character even when no
+// read, get, eof, or eoln has loaded it yet.
+func TestTextBufferVariable(t *testing.T) {
+	src := `program p(input, output);
+var
+  n: integer;
+  t: text;
+  r: record f: text end;
+procedure show(var f: text);
+begin
+  write(f^)
+end;
+procedure showchar(var c: char);
+begin
+  write(c)
+end;
+begin
+  write(input^);
+  readln;
+  write(input^);
+  readln(n);
+  show(input);
+  showchar(input^);
+  rewrite(t);
+  t^ := 'x';
+  put(t);
+  t^ := 'y';
+  put(t);
+  writeln(t);
+  writeln(t, 'z');
+  reset(t);
+  write(t^);
+  get(t);
+  write(t^);
+  readln(t);
+  write(t^);
+  rewrite(r.f);
+  writeln(r.f, 'k');
+  writeln(r.f, 'l');
+  reset(r.f);
+  with r do
+    begin
+      readln(f);
+      write(f^)
+    end
+end.
+`
+	if got := runGeneratedInput(t, src, "a\n12\nb\n"); got != "a1bbxyzl" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestFlushPartialLine(t *testing.T) {
 	src := `program p(output);
 begin
@@ -568,6 +620,12 @@ func runLimited(t *testing.T, src string) string {
 
 func runGenerated(t *testing.T, src string) string {
 	t.Helper()
+	return runGeneratedInput(t, src, "")
+}
+
+// runGeneratedInput runs src with input as its standard input.
+func runGeneratedInput(t *testing.T, src, input string) string {
+	t.Helper()
 	prog := parseSource(t, src)
 	out, errs := Generate(prog, nil)
 	if len(errs) > 0 {
@@ -583,6 +641,7 @@ func runGenerated(t *testing.T, src string) string {
 	}
 	cmd := exec.Command("go", "run", ".")
 	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(input)
 	got, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("run: %v\n%s\n%s", err, got, out)

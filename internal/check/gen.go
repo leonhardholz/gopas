@@ -2835,7 +2835,10 @@ func (g *gen) lvalue(e ast.Expr) string {
 	case *ast.Deref:
 		base := g.op(e.Base)
 		switch base.typ.(type) {
-		case *fileType, textType:
+		case textType:
+			// The buffer of a text file is filled only when it is needed.
+			return "(*" + g.lvalue(e.Base) + ".Cur())"
+		case *fileType:
 			return g.lvalue(e.Base) + ".Buf"
 		default:
 			return "(*" + g.lvalue(e.Base) + ")"
