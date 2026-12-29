@@ -246,14 +246,20 @@ func emit(src, path string, stdout io.Writer) error {
 	return os.WriteFile(path, []byte(src), 0o644)
 }
 
+// execute runs the program in the current directory, so its files are there.
+// go run would start it in the directory of the temporary module.
 func execute(src string, io stdio) error {
 	dir, err := writeModule(src)
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	cmd := exec.Command("go", "run", ".")
-	cmd.Dir = dir
+	// Windows runs only a file with this extension.
+	bin := filepath.Join(dir, "program.exe")
+	if err := compile(dir, bin); err != nil {
+		return err
+	}
+	cmd := exec.Command(bin)
 	cmd.Stdin = io.in
 	cmd.Stdout = io.out
 	cmd.Stderr = io.errOut
@@ -277,7 +283,12 @@ func build(src, path string) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	cmd := exec.Command("go", "build", "-o", abs, ".")
+	return compile(dir, abs)
+}
+
+// compile builds the module in dir as the executable bin.
+func compile(dir, bin string) error {
+	cmd := exec.Command("go", "build", "-o", bin, ".")
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -295,7 +306,9 @@ func writeModule(src string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir, err := os.MkdirTemp("", "gopas")
+	// GOTMPDIR is where the go command puts executables. A system can forbid
+	// running a file in the default place.
+	dir, err := os.MkdirTemp(os.Getenv("GOTMPDIR"), "gopas")
 	if err != nil {
 		return "", err
 	}

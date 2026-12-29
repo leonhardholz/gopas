@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -95,4 +96,60 @@ func TestRunHello(t *testing.T) {
 	if out.String() != "Hello\n" {
 		t.Fatalf("output %q", out.String())
 	}
+}
+
+func TestRunUsesCurrentDirectory(t *testing.T) {
+	path := writePascal(t, `program t(dat, res);
+var dat, res: text; c: char;
+begin reset(dat); read(dat, c); rewrite(res); writeln(res, c) end.
+`)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "dat"), []byte("q\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(old)
+	var out bytes.Buffer
+	if err := run([]string{path}, stdio{out: &out, errOut: &out}); err != nil {
+		t.Fatal(err, out.String())
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "res"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "q\n" {
+		t.Fatalf("file %q", got)
+	}
+}
+
+func TestRunExitStatus(t *testing.T) {
+	path := writePascal(t, `program t;
+var z: integer;
+begin z := 0; z := 1 div z end.
+`)
+	var out bytes.Buffer
+	err := run([]string{path}, stdio{out: &out, errOut: &out})
+	var status exitStatus
+	if !errors.As(err, &status) || status.code != 2 {
+		t.Fatalf("got %v, want exit status 2\n%s", err, out.String())
+	}
+	if strings.Contains(out.String(), "exit status") {
+		t.Fatalf("output of the go command:\n%s", out.String())
+	}
+}
+
+// writePascal writes src to a file and returns its absolute path.
+func writePascal(t *testing.T, src string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "t.pas")
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
