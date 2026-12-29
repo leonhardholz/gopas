@@ -1,6 +1,7 @@
 package syntax
 
 import (
+	"bytes"
 	"errors"
 	"sync"
 )
@@ -10,6 +11,19 @@ var (
 	parseMu sync.Mutex
 	active  *parser
 )
+
+// Text returns src without the marks that a system puts around a program: the
+// byte order mark at the start, and the Ctrl-Z of DOS and CP/M at the end.
+// The parser takes the other bytes as they are, so a program can have any
+// encoding that contains ASCII.
+func Text(src []byte) []byte {
+	src = bytes.TrimPrefix(src, []byte("\ufeff"))
+	end := len(bytes.TrimRight(src, " \t\r\n\x1a"))
+	if i := bytes.IndexByte(src[end:], '\x1a'); i >= 0 {
+		return src[:end+i]
+	}
+	return src
+}
 
 // WithRecover turns the misspelling rules on or off. They are on when the
 // option is omitted. A second parse with them off is used when the first

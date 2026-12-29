@@ -11,7 +11,7 @@ func main() {
 	const (
 		path = "parser.go"
 		old  = "func (p *parser) parse(g *grammar) (val any, err error) {\n"
-		new  = "func (p *parser) parse(g *grammar) (val any, err error) {\n\tparseMu.Lock()\n\tdefer parseMu.Unlock()\n\tactive = p\n\tdefer func() { active = nil }()\n"
+		new  = "func (p *parser) parse(g *grammar) (val any, err error) {\n\tparseMu.Lock()\n\tdefer parseMu.Unlock()\n\tactive = p\n\tdefer func() { active = nil }()\n\tp.allowInvalidUTF8 = true\n\tp.data = Text(p.data)\n"
 	)
 	b, err := os.ReadFile(path)
 	if err != nil {

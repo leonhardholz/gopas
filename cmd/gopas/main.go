@@ -99,7 +99,8 @@ func translate(path string, opt *check.Options) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	got, err := syntax.ParseFile(path)
+	srcBytes = syntax.Text(srcBytes)
+	got, err := syntax.Parse(path, srcBytes)
 	if err != nil {
 		return "", errors.New(formatParse(path, srcBytes, err))
 	}
@@ -108,7 +109,7 @@ func translate(path string, opt *check.Options) (string, error) {
 		return "", fmt.Errorf("%s: got %T, want a program", path, got)
 	}
 	if errs := check.Check(prog); check.PreferPlain(prog, errs) {
-		got, err = syntax.ParseFile(path, syntax.WithRecover(false))
+		got, err = syntax.Parse(path, srcBytes, syntax.WithRecover(false))
 		if err != nil {
 			return "", errors.New(formatParse(path, srcBytes, err))
 		}

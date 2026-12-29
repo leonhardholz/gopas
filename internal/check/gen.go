@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/leonhardholz/gopas/internal/ast"
 	"github.com/leonhardholz/gopas/runtime"
@@ -2628,7 +2629,14 @@ func (g *gen) setLit(e *ast.SetLit) string {
 	}
 	s := bitsLit(bits)
 	if len(known) > 0 {
-		s += " /* " + strings.ReplaceAll(strings.Join(known, ", "), "*/", "* /") + " */"
+		// Go accepts only UTF-8 in a comment, the program can have any encoding.
+		text := strings.Map(func(r rune) rune {
+			if r < ' ' || r == '\ufeff' || r == utf8.RuneError {
+				return '?'
+			}
+			return r
+		}, strings.Join(known, ", "))
+		s += " /* " + strings.ReplaceAll(text, "*/", "* /") + " */"
 	}
 	for _, el := range rest {
 		if el.High == nil {

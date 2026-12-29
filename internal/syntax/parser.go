@@ -8916,6 +8916,8 @@ func (p *parser) parse(g *grammar) (val any, err error) {
 	defer parseMu.Unlock()
 	active = p
 	defer func() { active = nil }()
+	p.allowInvalidUTF8 = true
+	p.data = Text(p.data)
 	if len(g.rules) == 0 {
 		p.addErr(errNoRule)
 		return nil, p.errs.err()

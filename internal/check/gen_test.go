@@ -1230,8 +1230,8 @@ begin r.y := 1; writeln(r.y:3:1) end.
 
 func TestErrorPlaceInVariantPart(t *testing.T) {
 	for src, want := range map[string]Error{
-		"n: integer;\ncase k: nix of 1: (a: integer)":              {Code: ErrNotDeclared, Line: 2, Col: 9},
-		"n: integer;\ncase real of 1: (a: integer)":                {Code: ErrTagOrdinal, Line: 2, Col: 6},
+		"n: integer;\ncase k: nix of 1: (a: integer)":             {Code: ErrNotDeclared, Line: 2, Col: 9},
+		"n: integer;\ncase real of 1: (a: integer)":               {Code: ErrTagOrdinal, Line: 2, Col: 6},
 		"n: integer; case boolean of true: ();\nfalse: (n: char)": {Code: ErrDupIdent, Line: 2, Col: 1},
 	} {
 		errs := Check(parseSource(t, "program p; type t = record "+src+" end; begin end.\n"))
@@ -1257,6 +1257,34 @@ begin i := -maxint - 1; j := -1; write((i + 1) div j = maxint, 7 div (-2), i div
 		if _, err := runOutput(t, fmt.Sprintf(src, e), nil); err != nil {
 			t.Errorf("%s: %v", e, err)
 		}
+	}
+}
+
+// A program can have any encoding that contains ASCII. Every letter that is
+// not ASCII is one byte here, as in Latin-1.
+func TestOneByteEncoding(t *testing.T) {
+	latin1 := func(s string) string {
+		var b []byte
+		for _, r := range s {
+			b = append(b, byte(r))
+		}
+		return string(b)
+	}
+	src := `program p(input, output);
+{ Größe ü } (* é *)
+const u = 'ü'; w = 'Grüße';
+type t = 'ä'..'ü';
+var c: char; x: t; s: packed array [1..5] of char; m: set of char; a: array ['ä'..'ü'] of integer;
+begin
+  c := 'ü'; x := 'ä'; s := 'Grüße'; m := ['a', 'ä'..'ö', 'ü']; a['ü'] := 3; a[c] := a[c] + 1;
+  case c of 'ä': writeln('no'); 'ü': write('yes ') end;
+  write(c, x, s, w, u, 'ß', c in m, 'à' in m, c in ['ü'], a['ü']:2, ord(c):4, s = 'Grüße', c = 'ü');
+  while not eoln do begin read(c); if c in ['ä', 'ö'..'ü'] then write(ord(c):4) end; writeln
+end.
+`
+	want := latin1("yes üäGrüßeGrüßeüß TRUEFALSE TRUE 4 252 TRUE TRUE 252 246\n")
+	if got := runGeneratedInput(t, latin1(src), latin1("Gürö\n")); got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }
 

@@ -26,6 +26,20 @@ func TestEmptyProgram(t *testing.T) {
 	}
 }
 
+func TestText(t *testing.T) {
+	for src, want := range map[string]string{
+		"\ufeffend.": "end.", "end.\r\n\x1a": "end.\r\n", "end.\x1a\x1a\r\n\x1a": "end.", "'\x1a' end.\n ": "'\x1a' end.\n ",
+		"\xfc\x1a": "\xfc", "\x1a": "", "": "",
+	} {
+		if got := string(Text([]byte(src))); got != want {
+			t.Errorf("%q: got %q, want %q", src, got, want)
+		}
+	}
+	if _, err := Parse("", []byte("\ufeffprogram p; { \xfc } begin end.\r\n\x1a")); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestHelloProgram(t *testing.T) {
 	got, err := ParseFile("../../testdata/ok/hello.pas")
 	if err != nil {
