@@ -16,7 +16,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"gopas/internal/ast"
+	"github.com/leonhardholz/gopas/internal/ast"
 )
 
 func decodeString(raw []byte) string {

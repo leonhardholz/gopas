@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"gopas/internal/ast"
+	"github.com/leonhardholz/gopas/internal/ast"
 )
 
 // Error is a violation of Standard Pascal that must be reported before the

@@ -3,7 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"gopas/internal/check"
+	"github.com/leonhardholz/gopas/internal/check"
 	"os"
 	"os/exec"
 	"path/filepath"

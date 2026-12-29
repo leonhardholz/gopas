@@ -13,9 +13,9 @@ import (
 	"strconv"
 	"strings"
 
-	"gopas/internal/ast"
-	"gopas/internal/check"
-	"gopas/internal/syntax"
+	"github.com/leonhardholz/gopas/internal/ast"
+	"github.com/leonhardholz/gopas/internal/check"
+	"github.com/leonhardholz/gopas/internal/syntax"
 )
 
 func main() {

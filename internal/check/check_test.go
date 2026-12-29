@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"gopas/internal/ast"
-	"gopas/internal/syntax"
+	"github.com/leonhardholz/gopas/internal/ast"
+	"github.com/leonhardholz/gopas/internal/syntax"
 )
 
 func TestOKPrograms(t *testing.T) {

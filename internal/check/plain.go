@@ -3,7 +3,7 @@ package check
 import (
 	"reflect"
 
-	"gopas/internal/ast"
+	"github.com/leonhardholz/gopas/internal/ast"
 )
 
 // PreferPlain reports that the parse used a misspelling rule on a name that

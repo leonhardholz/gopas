@@ -3,7 +3,7 @@ package check
 import (
 	"unicode"
 
-	"gopas/internal/ast"
+	"github.com/leonhardholz/gopas/internal/ast"
 )
 
 func universe() *scope {

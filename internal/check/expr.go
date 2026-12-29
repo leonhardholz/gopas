@@ -1,6 +1,6 @@
 package check
 
-import "gopas/internal/ast"
+import "github.com/leonhardholz/gopas/internal/ast"
 
 type operand struct {
 	typ Type

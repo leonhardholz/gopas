@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"gopas/internal/ast"
-	"gopas/runtime"
+	"github.com/leonhardholz/gopas/internal/ast"
+	"github.com/leonhardholz/gopas/runtime"
 )
 
 // Options selects the checks the generated program performs.

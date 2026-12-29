@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"gopas/internal/ast"
+	"github.com/leonhardholz/gopas/internal/ast"
 )
 
 func TestEmptyProgram(t *testing.T) {
