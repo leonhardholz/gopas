@@ -1103,6 +1103,52 @@ end.
 	}
 }
 
+// A write error stops the program, and the other files are still written.
+func TestWriteError(t *testing.T) {
+	if _, err := os.Stat("/dev/full"); err != nil {
+		t.Skip("needs /dev/full")
+	}
+	src := `program p(output, f, g, h);
+var f, g: text; h: file of integer; i: integer;
+begin
+  rewrite(g); writeln(g, 'kept');
+  %s
+end.
+`
+	for body, want := range map[string]string{
+		"writeln('x')":                "write /dev/stdout",
+		"write('x')":                  "write /dev/stdout",
+		"rewrite(f); writeln(f, 'x')": "write f",
+		"rewrite(f); write(f, 'x'); reset(f); rewrite(g)":                       "write f",
+		"rewrite(h); write(h, 1)":                                               "write h",
+		"rewrite(f); for i := 1 to 9999 do writeln(f, i); i := 0; i := 1 div i": "",
+	} {
+		dir := t.TempDir()
+		for _, name := range []string{"f", "h"} {
+			if err := os.Symlink("/dev/full", filepath.Join(dir, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer full.Close()
+		cmd := exec.Command(buildGenerated(t, fmt.Sprintf(src, body)))
+		cmd.Dir = dir
+		cmd.Stdout = full
+		var errs strings.Builder
+		cmd.Stderr = &errs
+		err = cmd.Run()
+		if cmd.ProcessState.ExitCode() != 2 || !strings.HasPrefix(errs.String(), "runtime error: "+want) || !strings.HasSuffix(errs.String(), ": no space left on device\n") {
+			t.Errorf("%s: got %q, %v", body, &errs, err)
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, "g")); err != nil || string(b) != "kept\n" {
+			t.Errorf("%s: g has %q, %v", body, b, err)
+		}
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

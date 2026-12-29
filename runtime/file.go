@@ -38,21 +38,14 @@ func (f *File[T]) Rewrite() {
 // Reset positions the file at its first component and loads the buffer.
 func (f *File[T]) Reset() {
 	f.br = nil
-	if f.store != nil && f.store.bw != nil {
-		f.store.bw.Flush()
-		f.store.bw = nil
-	}
 	if f.store == nil {
 		if f.name == "" {
 			f.eof = true
 			return
 		}
 		f.open(false)
-		if f.store.bw != nil {
-			f.store.bw.Flush()
-			f.store.bw = nil
-		}
 	}
+	f.store.flush()
 	if _, err := f.store.f.Seek(0, io.SeekStart); err != nil {
 		panic(err)
 	}

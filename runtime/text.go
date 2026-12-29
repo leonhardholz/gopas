@@ -81,12 +81,30 @@ func openStore(s *store, name string, trunc bool, foreign string) *store {
 
 var live []*store
 
-// Cleanup flushes and closes every disk file opened by this package.
+// Cleanup flushes and closes every disk file opened by this package. A file
+// that cannot be written does not keep it from the others.
 func Cleanup() {
-	for _, s := range live {
-		s.close()
+	if len(live) == 0 {
+		return
 	}
-	live = nil
+	defer Cleanup()
+	release(live[len(live)-1])
+}
+
+// must stops the program when a file cannot be written, as on a full disk.
+// A bufio.Writer keeps the first error, so it is enough to test the flush.
+func must(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+// flush writes what is buffered and ends writing.
+func (s *store) flush() {
+	if bw := s.bw; bw != nil {
+		s.bw = nil
+		must(bw.Flush())
+	}
 }
 
 // release closes s and forgets it. The file opened last is often the first
@@ -106,17 +124,16 @@ func (s *store) close() {
 		return
 	}
 	s.done = true
-	if s.bw != nil {
-		s.bw.Flush()
-		s.bw = nil
-	}
 	if s.f != nil && s.own {
-		name := s.f.Name()
-		s.f.Close()
-		if s.tmp {
-			os.Remove(name)
-		}
+		defer func() {
+			err := s.f.Close()
+			if s.tmp {
+				os.Remove(s.f.Name())
+			}
+			must(err)
+		}()
 	}
+	s.flush()
 }
 
 // Text is a Pascal text file. Output is standard output and Input is standard input.
@@ -208,10 +225,7 @@ func (t *Text) Reset() {
 		}
 		t.open(false)
 	}
-	if t.store.bw != nil {
-		t.store.bw.Flush()
-		t.store.bw = nil
-	}
+	t.store.flush()
 	if _, err := t.store.f.Seek(0, io.SeekStart); err != nil {
 		panic(err)
 	}
@@ -340,10 +354,10 @@ func (t *Text) Page() {
 // Flush writes any buffered output.
 func (t *Text) Flush() {
 	if f, ok := t.out.(interface{ Flush() error }); ok {
-		f.Flush()
+		must(f.Flush())
 	}
 	if t.store != nil && t.store.bw != nil {
-		t.store.bw.Flush()
+		must(t.store.bw.Flush())
 	}
 }
 
