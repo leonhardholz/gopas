@@ -565,10 +565,12 @@ func (t *Text) ReadReal() float64 {
 	t.skipBlank()
 	b := t.sign(nil)
 	b = t.digits(b)
-	if t.next('.') {
+	// A point or an e belongs to the number only when digits follow:
+	// ISO 7185, 6.9.1.
+	if t.next('.') && t.digitAhead(false) {
 		b = t.digits(t.take(b))
 	}
-	if len(b) > 0 && (t.next('e') || t.next('E')) {
+	if len(b) > 0 && (t.next('e') || t.next('E')) && t.digitAhead(true) {
 		b = t.digits(t.sign(t.take(b)))
 	}
 	s := string(b)
@@ -586,6 +588,17 @@ func (t *Text) ReadReal() float64 {
 func (t *Text) next(c byte) bool {
 	t.prepare()
 	return !t.eof && !t.line && t.buf == c
+}
+
+// digitAhead reports whether a digit is behind the next character, also after
+// a sign if signed is set. It does not wait for more than the current line.
+func (t *Text) digitAhead(signed bool) bool {
+	b, _ := t.br.Peek(1)
+	if signed && len(b) > 0 && (b[0] == '+' || b[0] == '-') {
+		b, _ = t.br.Peek(2)
+		b = b[1:]
+	}
+	return len(b) > 0 && b[0] >= '0' && b[0] <= '9'
 }
 
 // take appends the next character to b and moves past it.

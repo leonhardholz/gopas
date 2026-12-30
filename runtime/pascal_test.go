@@ -490,6 +490,21 @@ func TestSetFit(t *testing.T) {
 	SetFit(Incl(ok, 6), 1, 5)
 }
 
+// A character that cannot continue the number stays in the file.
+func TestReadRealEnd(t *testing.T) {
+	for in, want := range map[string]string{
+		"1.x": "1 .", "2e\n": "2 e", "3e+\n": "3 e", "4E-x": "4 E", "5.": "5 .", "6e": "6 e",
+		"7.5.1": "7.5 .", "8.5e2e3": "850 e", "9e-1-": "0.9 -", "-1.5E+1x": "-15 x", ".5 ": "0.5  ",
+	} {
+		var f Text
+		f.br = bufio.NewReader(strings.NewReader(in))
+		x := f.ReadReal()
+		if got := fmt.Sprintf("%v %c", x, f.ReadChar()); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestPackCheck(t *testing.T) {
 	src, dst := []int{1, 2, 3, 4}, []int{0, 0}
 	Pack(dst, src, 2)
@@ -570,7 +585,6 @@ func TestReadNumbers(t *testing.T) {
 		{in: "1.\n", want: "1", real: true},
 		{in: "1.5.2", want: "1.5", real: true},
 		{in: "1e-999", want: "0", real: true},
-		{in: "1e\n", want: `read: "1e" is not a real`, real: true},
 		{in: ".\n", want: `read: "." is not a real`, real: true},
 		{in: "1e999", want: "read: 1e999 is too large for a real", real: true},
 		{in: "", want: "read: end of file, but a real is expected", real: true},
