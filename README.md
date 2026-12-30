@@ -144,12 +144,12 @@ A run-time error is reported in one line on standard error, such as `runtime err
 
 Both sides used the sources in `testdata/bench`. Free Pascal 3.2.2 was built with `-Miso -O3`. Compare gopas with Free Pascal on the same machine only: the two machines differ in processor, clock and cooling.
 
-AMD Ryzen 7 5700U laptop, one run of about a second, with an earlier gopas that translated `goto` and program variables to slower code:
+AMD Ryzen 7 5700U laptop. The figures are the median of seven runs. The programs took turns.
 
 | Program | gopas | Free Pascal |
 | --- | --- | --- |
-| Whetstone | 2080 MWIPS (1.01 s) | 1736 MWIPS (1.21 s) |
-| Dhrystone | 15.5 million/s (1.06 s) | 5.56 million/s (2.97 s) |
+| Whetstone | 2549 MWIPS (0.82 s) | 1674 MWIPS (1.25 s) |
+| Dhrystone | 14.5 million/s (1.14 s) | 5.31 million/s (3.11 s) |
 
 Raspberry Pi 3 Model B+ (ARM, 1.4 GHz), Dhrystone with 5 million runs:
 
