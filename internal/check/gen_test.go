@@ -1650,6 +1650,18 @@ begin rewrite(f); write(f, 3); reset(f); read(f, r); writeln(r:4:1) end.
 	}
 }
 
+func TestDisposeNilInWith(t *testing.T) {
+	src := `program p(output);
+type q = ^r; r = record x: integer end;
+var a: q;
+function f: q; begin f := nil end;
+begin new(a); with a^ do begin x := 1; dispose(f) end; writeln('no error') end.
+`
+	if err := runOpt(t, src, nil); err == nil || !strings.Contains(err.Error(), "dispose: the pointer is nil") {
+		t.Errorf("got %v", err)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

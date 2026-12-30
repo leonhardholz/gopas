@@ -1870,6 +1870,8 @@ func (g *gen) predefStmt(name string, args []ast.Expr) {
 		g.line("}")
 		if op.vr {
 			g.line("%s = rtDisposed(%s)", v, v)
+		} else {
+			g.line("rtDisposed(%s)", v)
 		}
 	case "pack":
 		if len(args) != 3 {
