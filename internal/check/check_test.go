@@ -52,6 +52,7 @@ func TestViolations(t *testing.T) {
 		{"program p; type q = ^integer; f = file of integer; var r: packed record a: q; b: f end; c: packed array [1..2] of q; procedure s(var x: q); begin end; procedure t(var x: f); begin end; begin with r do s(a) end.", "component of a packed variable"},
 		{"program p; label 1; var r: record a: integer end; begin goto 1; with r do 1: a := 1 end.", "enters a structured statement"},
 		{"program p; label 1; var r: record a: integer end; begin with r do begin 1: a := 1 end; goto 1 end.", "enters a structured statement"},
+		{"program p; var s: set of -5..5; begin end.", "values outside 0..255"},
 		{"program p(output); type a = (red, red); begin end.", "declared twice"},
 		{"program p(output); type r = record case boolean of true: () end; begin end.", "cover"},
 		{"program p(output); const s = 'abc'; begin if s[1] = 'a' then end.", "index requires a variable"},

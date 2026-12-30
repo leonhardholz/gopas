@@ -218,7 +218,7 @@ var textOf = map[Code]string{
 	ErrLabelRange:       "label out of range",
 	ErrWriteKind:        "type error in write",
 	ErrDupProgramParam:  "program parameter '%s' declared twice",
-	ErrSetSize:          "set base exceeds 256 values",
+	ErrSetSize:          "set base has values outside 0..255",
 	ErrSetMemberRange:   "set member outside 0..255",
 	ErrConfRange:        "conformant bound out of range",
 	ErrConfType:         "conformant array type mismatch",
