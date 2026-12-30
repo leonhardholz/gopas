@@ -3,6 +3,7 @@ package runtime
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/importer"
@@ -538,6 +539,29 @@ func TestTruncLimits(t *testing.T) {
 				}()
 				fn(x)
 			}()
+		}
+	}
+}
+
+// A goto out of a routine closes the files of that routine. If one cannot be
+// written, the program stops and does not go on at the label.
+func TestJumpKeepsError(t *testing.T) {
+	bad := errors.New("no space left on device")
+	for _, fail := range []bool{false, true} {
+		var got any
+		pc := 0
+		func() {
+			defer func() { got = recover() }()
+			defer Land(&pc)
+			defer func() {
+				if fail {
+					panic(bad)
+				}
+			}()
+			Jump(&pc, 1)
+		}()
+		if want := map[bool]any{true: bad}[fail]; got != want || JumpTarget != nil {
+			t.Errorf("fail %t: got %v, want %v", fail, got, want)
 		}
 	}
 }

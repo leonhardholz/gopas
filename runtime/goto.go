@@ -14,10 +14,13 @@ func Jump(pc *int, label int) {
 }
 
 // Land ends a Jump to pc. The block that holds the label defers it. A Jump to
-// another block and a run-time error are not recovered and pass through.
+// another block and a run-time error pass through.
 func Land(pc *int) {
 	if JumpTarget == pc {
 		JumpTarget = nil
-		recover()
+		// A file that cannot be closed on the way ends the jump.
+		if v := recover(); v != "goto" {
+			panic(v)
+		}
 	}
 }
