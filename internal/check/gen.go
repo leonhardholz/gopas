@@ -415,7 +415,14 @@ func (g *gen) discardUses() {
 func (g *gen) emitConsts(defs []*ast.ConstDef) {
 	for _, d := range defs {
 		name := g.declName(d.Name)
-		v := g.value(d.Value)
+		v := ""
+		if u, ok := d.Value.(*ast.Unary); ok && u.Op == "-" {
+			// Go calculates a const itself, so it cannot call rtSub here.
+			// The negative value of a constant never overflows.
+			v = "-" + g.value(u.X)
+		} else {
+			v = g.value(d.Value)
+		}
 		// A string constant is an array, which Go cannot put in a const.
 		if _, ok := stringLen(g.op(d.Value).typ); ok {
 			g.line("var %s = %s", name, v)

@@ -1289,6 +1289,33 @@ end.
 	}
 }
 
+// A constant is a const in Go, also when the calculations are checked.
+func TestNegativeConstant(t *testing.T) {
+	src := `program p(output);
+const a = 3; b = -a; c = -1.5; d = -c; m = -2147483648; n = -m;
+type t = b..a;
+var x: t; y: array [t] of integer; i: integer;
+procedure q;
+const l = -2;
+begin write(l:3) end;
+begin
+  q; x := b; y[b] := 7;
+  case x of -3: write(y[-3]:2) end;
+  for i := -1 downto b do write(i:3);
+  writeln(d:4:1, m + n:2)
+end.
+`
+	for _, opt := range []*Options{nil, {Overflow: true}} {
+		if got, err := runOutput(t, src, opt); err != nil || got != " -2 7 -1 -2 -3 1.5 0\n" {
+			t.Errorf("%v: got %q, %v", opt, got, err)
+		}
+	}
+	const sub = "const b = -a\n"
+	if out, _ := Generate(parseSource(t, src), &Options{Overflow: true}); !strings.Contains(out, sub) {
+		t.Errorf("no %q in\n%s", sub, out)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
