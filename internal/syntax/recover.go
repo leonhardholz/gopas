@@ -43,9 +43,8 @@ func WithRecover(on bool) Option {
 	}
 }
 
-// notKeyword is true when the text ahead is an ordinary name. A keyword is
-// rejected without scanning it, so the failure stays on the keyword itself.
-// joinedWord reports a number that runs straight into a word, as in 42div.
+// joinedWord reports a number or a label that runs straight into a word, as
+// in 42div.
 func joinedWord() {
 	p := active
 	if p == nil || p.pt.offset >= len(p.data) || !isLetter(p.data[p.pt.offset]) {
@@ -54,6 +53,8 @@ func joinedWord() {
 	p.addErrAt(errors.New("number and word are not separated"), p.pt.position, nil)
 }
 
+// notKeyword is true when the text ahead is an ordinary name. A keyword is
+// rejected without scanning it, so the failure stays on the keyword itself.
 func notKeyword() bool {
 	p := active
 	if p == nil {
@@ -93,8 +94,8 @@ func variantLabel() bool {
 	return i < len(p.data) && p.data[i] == '('
 }
 
-// emptyQuotes is a string of no characters: '' not followed by another quote.
-// ''' is one quote character, and 'it''s' is a longer string.
+// emptyQuotes is a string of no characters: two quotes without a third one
+// after them. Three quotes begin a string whose first character is a quote.
 func emptyQuotes() bool {
 	p := active
 	if p == nil {

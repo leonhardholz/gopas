@@ -856,3 +856,15 @@ func TestErrorInNestedStatements(t *testing.T) {
 		t.Fatal("still reading")
 	}
 }
+
+func TestLabelJoinedWithWord(t *testing.T) {
+	for _, src := range []string{
+		"program p; label 1; begin 1: goto 1end.",
+		"program p; label 1; begin if true then goto 1else; 1: end.",
+	} {
+		_, err := Parse("p.pas", []byte(src))
+		if err == nil || !strings.Contains(err.Error(), "not separated") {
+			t.Errorf("%s: %v", src, err)
+		}
+	}
+}

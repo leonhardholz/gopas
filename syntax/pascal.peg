@@ -228,6 +228,7 @@ LabelPart <- "label"i ![A-Za-z0-9] _ first:Label rest:(_ "," _ Label)* _ ";" {
 }
 
 Label <- [0-9]+ {
+	joinedWord()
 	// The parser goes on after an error, so it needs a value.
 	text, err := canonLabel(string(c.text))
 	return pin(c.pos.line, c.pos.col, &ast.Name{Ident: text}), err
