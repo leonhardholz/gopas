@@ -264,7 +264,7 @@ func assignCompat(dst, src Type) bool {
 	if containsFile(dst) || containsFile(src) {
 		return false
 	}
-	if sameType(dst, realType) && sameType(src, integerType) {
+	if sameType(dst, realType) && host(src) == integerType {
 		return true
 	}
 	if sameType(dst, src) {

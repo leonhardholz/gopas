@@ -1637,6 +1637,19 @@ begin g := 0; w := f; writeln(g:1) end.
 	}
 }
 
+func TestReadSubrangeIntoReal(t *testing.T) {
+	for want, src := range map[string]string{
+		" 3.0\n": `program p(output);
+var f: file of 1..10; r: real;
+begin rewrite(f); write(f, 3); reset(f); read(f, r); writeln(r:4:1) end.
+`,
+	} {
+		if got := runGenerated(t, src); got != want {
+			t.Errorf("got %q, want %q\n%s", got, want, src)
+		}
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
