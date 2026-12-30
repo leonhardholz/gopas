@@ -1522,6 +1522,28 @@ func TestWidthBelowOne(t *testing.T) {
 	}
 }
 
+func TestConformantBoundsInRange(t *testing.T) {
+	src := `program p(output);
+type i5 = 1..5; c5 = 'a'..'e';
+var a: array [1..%d] of integer; b: array ['a'..'%c'] of integer;
+procedure inner(var x: array [l..h: i5] of integer); begin write(h:1) end;
+procedure outer(var x: array [l..h: integer] of integer); begin inner(x) end;
+procedure cinner(var x: array [l..h: c5] of integer); begin write(h) end;
+procedure couter(var x: array [l..h: char] of integer); begin cinner(x) end;
+begin outer(a); couter(b); writeln end.
+`
+	for _, opt := range []*Options{nil, {Range: true}} {
+		if got, err := runOutput(t, fmt.Sprintf(src, 5, 'e'), opt); err != nil || got != "5e\n" {
+			t.Errorf("got %q, %v", got, err)
+		}
+	}
+	for _, src := range []string{fmt.Sprintf(src, 6, 'e'), fmt.Sprintf(src, 5, 'f')} {
+		if _, err := runOutput(t, src, &Options{Range: true}); err == nil || !strings.Contains(err.Error(), "value out of range") {
+			t.Errorf("got %v", err)
+		}
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

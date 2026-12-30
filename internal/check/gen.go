@@ -1780,7 +1780,8 @@ func (g *gen) callArgs(ps []*parm, args []ast.Expr) []string {
 				if dyn != nil {
 					for bi, b := range q.bounds {
 						if bi < len(dyn) {
-							bounds = append(bounds, g.fromInt(b.typ, dyn[bi]))
+							// The bounds of a conformant array are known only now.
+							bounds = append(bounds, g.checked(b.typ, g.fromInt(b.typ, dyn[bi])))
 						}
 					}
 				} else {
