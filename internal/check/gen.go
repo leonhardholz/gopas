@@ -247,7 +247,7 @@ func (g *gen) program(p *ast.Program) {
 		g.line("var %s %s", name, g.goType(o.typ))
 		g.track(o, name)
 	}
-	g.bindFiles(p.Files)
+	g.bindFiles(g.c.files)
 	g.finish(&p.Block, nil)
 	g.ind--
 	g.line("}")
@@ -536,9 +536,6 @@ func (g *gen) reserveRuntime() {
 
 func (g *gen) bindFiles(files []string) {
 	for _, name := range files {
-		if name == "input" || name == "output" {
-			continue
-		}
 		g.use(runtime.PartText)
 		id := g.valName(name)
 		if n, ok := g.level[name]; ok {

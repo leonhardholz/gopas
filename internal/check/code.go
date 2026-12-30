@@ -62,7 +62,7 @@ const (
 	ErrDupLabel         Code = 165
 	ErrUndefLabel       Code = 167
 	ErrLabelNoStmt      Code = 168
-	ErrProgramParamFile Code = 172
+	ErrProgramParamKind Code = 172
 	ErrBadPredef        Code = 174
 	ErrInput            Code = 175
 	ErrNeedOutput       Code = 176
@@ -203,7 +203,7 @@ var textOf = map[Code]string{
 	ErrDupLabel:         "label '%s' declared twice",
 	ErrUndefLabel:       "label '%s' not declared",
 	ErrLabelNoStmt:      "label '%s' labels no statement",
-	ErrProgramParamFile: "program parameter '%s' is not a file",
+	ErrProgramParamKind: "program parameter '%s' is not a variable",
 	ErrBadPredef:        "unknown procedure '%s'",
 	ErrInput:            "requires input",
 	ErrNeedOutput:       "'%s' requires output",

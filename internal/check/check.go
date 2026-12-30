@@ -159,6 +159,7 @@ type checker struct {
 	hasOutput  bool
 	usedInput  bool
 	usedOutput bool
+	files      []string     // the program parameters that are bound to disk files
 	strings    map[int]Type // the types of the string constants, by length
 	raw        map[ast.Expr]operand
 	typeOf     map[ast.Type]Type
@@ -231,8 +232,10 @@ func (c *checker) run(p *ast.Program) {
 		}
 		at := fileAt(p, i)
 		o := c.lookup(name)
-		if o == nil || o.kind != kindVar || !isFile(o.typ) {
-			c.at(at, func() { c.errorf(ErrProgramParamFile, name) })
+		if o == nil || o.kind != kindVar {
+			c.at(at, func() { c.errorf(ErrProgramParamKind, name) })
+		} else if isFile(o.typ) {
+			c.files = append(c.files, name)
 		}
 	}
 	c.pop()

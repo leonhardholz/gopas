@@ -1397,6 +1397,26 @@ begin s('abc', 'def'); s(k, 'jkl') end.
 	}
 }
 
+// Any variable can be a program parameter, but only a file is bound to
+// something outside of the program: ISO 7185, 6.10.
+func TestProgramParameterNotFile(t *testing.T) {
+	src := `program p(output, x, a, r);
+var x: integer; a: array [1..2] of text; r: record n: integer end;
+begin
+  x := 1; r.n := 2;
+  rewrite(a[1]); write(a[1], 3:1); reset(a[1]);
+  writeln(x:1, r.n:1, a[1]^)
+end.
+`
+	if got := runGenerated(t, src); got != "123\n" {
+		t.Fatalf("got %q", got)
+	}
+	unused := "program p(output, x); var x: array [1..2] of text; begin writeln('ok') end."
+	if got := runGenerated(t, unused); got != "ok\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
