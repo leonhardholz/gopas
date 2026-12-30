@@ -1447,6 +1447,22 @@ end.
 	}
 }
 
+func TestGotoInsideWith(t *testing.T) {
+	src := `program p(output);
+label 1, 2;
+var r: record a: integer end;
+begin
+  r.a := 0;
+  with r do begin 1: a := a + 1; if a < 3 then goto 1 end;
+  with r do 2: begin a := a + 1; if a < 6 then goto 2 end;
+  writeln(r.a:1)
+end.
+`
+	if got := runGenerated(t, src); got != "6\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

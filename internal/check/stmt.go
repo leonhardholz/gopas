@@ -249,7 +249,7 @@ func (c *checker) withStmt(s *ast.With) {
 		}
 		c.pushWith(r, rec)
 	}
-	c.stmt(s.Body)
+	c.branch(s.Body)
 	for range s.Recs {
 		c.pop()
 	}
