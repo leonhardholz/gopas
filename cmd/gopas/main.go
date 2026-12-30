@@ -2,20 +2,24 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
+	"unicode/utf8"
 
-	"gopas/internal/ast"
-	"gopas/internal/check"
-	"gopas/internal/syntax"
+	"github.com/leonhardholz/gopas/internal/ast"
+	"github.com/leonhardholz/gopas/internal/check"
+	"github.com/leonhardholz/gopas/internal/syntax"
 )
 
 func main() {
@@ -55,7 +59,7 @@ func run(args []string, io stdio) error {
 	fs.BoolVar(&complete, "complete", false, "evaluate both operands of and and or")
 	fs.BoolVar(&overflow, "overflow", false, "stop the program when integer arithmetic overflows")
 	fs.BoolVar(&rangeCheck, "range", false, "stop when a value is outside its range, or a case has no matching label")
-	fs.BoolVar(&disposeExpr, "disposeexpr", false, "allow dispose of a pointer expression")
+	fs.BoolVar(&disposeExpr, "disposeexpr", false, "no effect: dispose always allows a pointer expression")
 	fs.Usage = func() {
 		fmt.Fprintln(io.errOut, "usage: gopas [options] file.pas")
 		fs.PrintDefaults()
@@ -96,7 +100,8 @@ func translate(path string, opt *check.Options) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	got, err := syntax.ParseFile(path)
+	srcBytes = syntax.Text(srcBytes)
+	got, err := syntax.Parse(path, srcBytes)
 	if err != nil {
 		return "", errors.New(formatParse(path, srcBytes, err))
 	}
@@ -105,7 +110,7 @@ func translate(path string, opt *check.Options) (string, error) {
 		return "", fmt.Errorf("%s: got %T, want a program", path, got)
 	}
 	if errs := check.Check(prog); check.PreferPlain(prog, errs) {
-		got, err = syntax.ParseFile(path, syntax.WithRecover(false))
+		got, err = syntax.Parse(path, srcBytes, syntax.WithRecover(false))
 		if err != nil {
 			return "", errors.New(formatParse(path, srcBytes, err))
 		}
@@ -126,6 +131,7 @@ var pigeonErr = regexp.MustCompile(`^.*:(\d+):(\d+) \(\d+\): (?:rule \S+: )?(.*)
 func formatParse(path string, src []byte, err error) string {
 	var b strings.Builder
 	n := 0
+	lines := strings.Split(string(src), "\n")
 	for _, line := range strings.Split(err.Error(), "\n") {
 		m := pigeonErr.FindStringSubmatch(line)
 		if m == nil {
@@ -140,7 +146,7 @@ func formatParse(path string, src []byte, err error) string {
 		if n > 0 {
 			b.WriteByte('\n')
 		}
-		b.WriteString(formatAt(path, ln, col, msg, src))
+		b.WriteString(formatAt(path, ln, col, msg, lines))
 		n++
 	}
 	if n == 0 {
@@ -151,6 +157,7 @@ func formatParse(path string, src []byte, err error) string {
 
 func formatErrs(path string, src []byte, errs []check.Error) string {
 	var b strings.Builder
+	lines := strings.Split(string(src), "\n")
 	for i, e := range errs {
 		if i > 0 {
 			b.WriteByte('\n')
@@ -163,16 +170,15 @@ func formatErrs(path string, src []byte, errs []check.Error) string {
 			fmt.Fprintf(&b, "%s: %s", path, msg)
 			continue
 		}
-		b.WriteString(formatAt(path, e.Line, e.Col, msg, src))
+		b.WriteString(formatAt(path, e.Line, e.Col, msg, lines))
 	}
 	return b.String()
 }
 
-func formatAt(path string, line, col int, msg string, src []byte) string {
-	line, col = afterBreak(line, col, src)
+func formatAt(path string, line, col int, msg string, lines []string) string {
+	line, col = afterBreak(line, col, lines)
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s:%d:%d: %s", path, line, col, msg)
-	lines := strings.Split(string(src), "\n")
 	if line < 1 || line > len(lines) {
 		return b.String()
 	}
@@ -187,8 +193,7 @@ func formatAt(path string, line, col int, msg string, src []byte) string {
 // afterBreak moves a failure that sits on a line break back onto the last
 // character of the line that ended. Pigeon reports that spot as column 0 of
 // the next line, or as column 1 of an empty line.
-func afterBreak(line, col int, src []byte) (int, int) {
-	lines := strings.Split(string(src), "\n")
+func afterBreak(line, col int, lines []string) (int, int) {
 	if line < 1 {
 		return 1, 1
 	}
@@ -207,12 +212,14 @@ func afterBreak(line, col int, src []byte) (int, int) {
 		line--
 		text = strings.TrimRight(lines[line-1], "\r")
 		if text != "" {
-			return line, len(text)
+			return line, utf8.RuneCountInString(text)
 		}
 	}
 	return 1, 1
 }
 
+// caret returns the line with spaces for its tabs, and a mark below the
+// character in column col. A byte that is not UTF-8 is a character, too.
 func caret(line string, col int) (shown, mark string) {
 	if col < 1 {
 		col = 1
@@ -220,20 +227,24 @@ func caret(line string, col int) (shown, mark string) {
 	var b strings.Builder
 	markAt := 0
 	seen := false
-	for i := 0; i < len(line); i++ {
-		if i == col-1 {
-			markAt = b.Len()
+	at := 0
+	for len(line) > 0 {
+		if col--; col == 0 {
+			markAt = at
 			seen = true
 		}
-		if line[i] == '\t' {
-			n := 8 - b.Len()%8
-			b.WriteString(strings.Repeat(" ", n))
-			continue
+		_, size := utf8.DecodeRuneInString(line)
+		text, n := line[:size], 1
+		if text == "\t" {
+			n = 8 - at%8
+			text = strings.Repeat(" ", n)
 		}
-		b.WriteByte(line[i])
+		b.WriteString(text)
+		at += n
+		line = line[size:]
 	}
 	if !seen {
-		markAt = b.Len()
+		markAt = at
 	}
 	return b.String(), strings.Repeat(" ", markAt) + "^"
 }
@@ -246,21 +257,73 @@ func emit(src, path string, stdout io.Writer) error {
 	return os.WriteFile(path, []byte(src), 0o644)
 }
 
+// execute runs the program in the current directory, so its files are there.
+// go run would start it in the directory of the temporary module.
 func execute(src string, io stdio) error {
+	sigs := catch()
+	defer signal.Stop(sigs)
 	dir, err := writeModule(src)
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	cmd := exec.Command("go", "run", ".")
-	cmd.Dir = dir
+	// Windows runs only a file with this extension.
+	bin := filepath.Join(dir, "program.exe")
+	if err := compile(dir, bin, sigs); err != nil {
+		return err
+	}
+	cmd := exec.Command(bin)
 	cmd.Stdin = io.in
 	cmd.Stdout = io.out
 	cmd.Stderr = io.errOut
-	err = cmd.Run()
+	err = runChild(cmd, sigs)
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		return exitStatus{code: exit.ExitCode()}
+	}
+	return err
+}
+
+// catch receives the signals that end gopas, so it can end its child and
+// remove the temporary module first. A signal that is ignored, as under
+// nohup, stays ignored.
+func catch() chan os.Signal {
+	sigs := make(chan os.Signal, 1)
+	for _, s := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
+		if !signal.Ignored(s) {
+			signal.Notify(sigs, s)
+		}
+	}
+	return sigs
+}
+
+// runChild runs cmd and passes on every signal that arrives meanwhile. When
+// a signal ends cmd, the error is the exitStatus that a shell reports.
+func runChild(cmd *exec.Cmd, sigs <-chan os.Signal) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			select {
+			case s := <-sigs:
+				if cmd.Process.Signal(s) != nil {
+					// Windows can only kill a process.
+					cmd.Process.Kill()
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+	err := cmd.Wait()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			return exitStatus{code: 128 + int(ws.Signal())}
+		}
 	}
 	return err
 }
@@ -272,16 +335,31 @@ func build(src, path string) error {
 	if err != nil {
 		return err
 	}
+	sigs := catch()
+	defer signal.Stop(sigs)
 	dir, err := writeModule(src)
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	cmd := exec.Command("go", "build", "-o", abs, ".")
+	return compile(dir, abs, sigs)
+}
+
+// compile builds the module in dir as the executable bin.
+func compile(dir, bin string, sigs <-chan os.Signal) error {
+	cmd := exec.Command("go", "build", "-o", bin, ".")
 	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		msg := strings.TrimSpace(string(out))
+	// A signal can end the go command before it removes its own files. Here
+	// they go with the module.
+	cmd.Env = append(os.Environ(), "GOTMPDIR="+dir, "GOWORK=off")
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := runChild(cmd, sigs); err != nil {
+		var status exitStatus
+		if errors.As(err, &status) {
+			return err
+		}
+		msg := strings.TrimSpace(out.String())
 		if msg == "" {
 			return err
 		}
@@ -290,16 +368,20 @@ func build(src, path string) error {
 	return nil
 }
 
+// goVersion is the Go version that a translated program is written for. It is
+// set even when a newer one builds the program.
+const goVersion = "1.18"
+
+// writeModule writes src as a module to a new directory, which the caller
+// removes.
 func writeModule(src string) (string, error) {
-	ver, err := goVersion()
+	// GOTMPDIR is where the go command puts executables. A system can forbid
+	// running a file in the default place.
+	dir, err := os.MkdirTemp(os.Getenv("GOTMPDIR"), "gopas")
 	if err != nil {
 		return "", err
 	}
-	dir, err := os.MkdirTemp("", "gopas")
-	if err != nil {
-		return "", err
-	}
-	mod := "module example\n\ngo " + ver + "\n"
+	mod := "module example\n\ngo " + goVersion + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(mod), 0o644); err != nil {
 		os.RemoveAll(dir)
 		return "", err
@@ -309,21 +391,4 @@ func writeModule(src string) (string, error) {
 		return "", err
 	}
 	return dir, nil
-}
-
-// goVersion is the language version of the go command that will build the program.
-func goVersion() (string, error) {
-	out, err := exec.Command("go", "env", "GOVERSION").Output()
-	if err != nil {
-		return "", err
-	}
-	v := strings.TrimSpace(string(out))
-	v = strings.TrimPrefix(v, "go")
-	if i := strings.IndexAny(v, "-+"); i >= 0 {
-		v = v[:i]
-	}
-	if v == "" || v[0] < '0' || v[0] > '9' {
-		return "", fmt.Errorf("unrecognized go version %q", strings.TrimSpace(string(out)))
-	}
-	return v, nil
 }

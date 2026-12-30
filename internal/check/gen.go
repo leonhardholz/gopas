@@ -3,28 +3,29 @@ package check
 import (
 	"fmt"
 	"go/format"
+	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
-	"gopas/internal/ast"
-	"gopas/runtime"
+	"github.com/leonhardholz/gopas/internal/ast"
+	"github.com/leonhardholz/gopas/runtime"
 )
 
 // Options selects the checks the generated program performs.
 // The defaults match Turbo Pascal: short-circuit boolean operators,
 // wrap on overflow, and no range checks. Division by zero always panics.
 // Range checks cover subrange stores, set members, for-statement bounds,
-// chr, succ, pred, case labels, and pack and unpack.
-// An index outside a Go array still panics, because a Go array cannot
-// turn that check off without leaving the array's bounds.
+// chr, succ, pred, case labels, widths in write, and the bounds of
+// conformant arrays. An index outside an array always panics.
 type Options struct {
 	CompleteBool bool
 	Overflow     bool
 	Range        bool
-	// DisposeExpr allows dispose of a pointer expression. The standard
-	// requires a pointer variable, so this is off unless a program such as
-	// the ISO acceptance test needs it.
+	// DisposeExpr has no effect any more. dispose always allows a pointer
+	// expression: ISO 7185, 6.6.5.3.
 	DisposeExpr bool
 }
 
@@ -43,7 +44,7 @@ func Generate(p *ast.Program, opt *Options) (string, []Error) {
 	if len(c.errs) > 0 {
 		return "", c.errs
 	}
-	g := &gen{c: c, strs: map[int]bool{}, withTmp: map[ast.Expr]string{}}
+	g := &gen{b: &strings.Builder{}, c: c, strs: map[int]bool{}, withTmp: map[ast.Expr]string{}, tmpUsed: map[string]bool{}}
 	if opt != nil {
 		g.opt = *opt
 	}
@@ -51,9 +52,11 @@ func Generate(p *ast.Program, opt *Options) (string, []Error) {
 	if len(g.problems) > 0 {
 		return g.file(), g.problems
 	}
-	src := g.file()
+	src, err := dropParens(g.file())
+	if err != nil {
+		return src, []Error{{Msg: "go/parser: " + err.Error()}}
+	}
 	if g.part != 0 {
-		var err error
 		src, err = runtime.Bundle(src, g.part)
 		if err != nil {
 			return src, []Error{{Msg: err.Error()}}
@@ -67,43 +70,50 @@ func Generate(p *ast.Program, opt *Options) (string, []Error) {
 }
 
 type gen struct {
-	c        *checker
-	opt      Options
-	b        strings.Builder
-	ind      int
-	n        int
-	tn       int
-	part     runtime.Part
-	needMax  bool
-	strs     map[int]bool
-	names    map[Type]string
-	queue    []Type
-	aliases  []string
-	withTmp  map[ast.Expr]string
-	withLive []ast.Expr
-	emitted  map[*obj]bool
-	taken    map[string]bool
-	enumName map[enumKey]string
-	loop     string
-	pc       string
-	fn       *obj
-	depth    int
-	frames   []*labFrame
-	ready    []*labFrame
-	frameAt  int
-	active   []*labFrame
-	resName  map[*obj]string
-	problems []Error
+	c       *checker
+	opt     Options
+	b       *strings.Builder
+	ind     int
+	n       int
+	tn      int
+	part    runtime.Part
+	needMax bool
+	strs    map[int]bool
+	names   map[Type]string
+	// typeNames has the Pascal name of every type, in any routine.
+	typeNames map[string]bool
+	queue     []Type
+	aliases   []string
+	withTmp   map[ast.Expr]string
+	tmpUsed   map[string]bool // the variables in withTmp that the Go code reads
+	withLive  []ast.Expr
+	emitted   map[*obj]bool
+	taken     map[string]bool
+	enumName  map[enumKey]string
+	fn        *obj
+	depth     int
+	frames    []*labFrame
+	labels    []string        // labels that the current block declares
+	jumps     map[string]bool // labels that the current block jumps to
+	ready     []*labFrame
+	frameAt   int
+	resName   map[*obj]string
+	problems  []Error
 	// copyOf reports whether a conformant value parameter is copied.
 	// Missing entries are copied too.
 	copyOf map[*parm]bool
+	// bodies is the declaration of a routine that has its body.
+	bodies map[*obj]*ast.Routine
 	// closure is a routine that must be a function variable, because it
 	// uses an enclosing activation. Every other routine is a Go function.
 	closure map[*obj]bool
 	fnGo    map[*obj]string
 	prog    *scope
-	level   map[string]string
-	top     bool
+	// shared is the program variables that a routine uses. The others can
+	// be locals of main.
+	shared map[*obj]bool
+	level  map[string]string
+	top    bool
 	// uses is the parameters and locals of the routines being generated.
 	// A read of one is recorded on the object, so a nested parameter is
 	// not a use of an outer variable with the same spelling.
@@ -127,6 +137,7 @@ type labFrame struct {
 	first  int
 	depth  int
 	labels map[int]bool
+	far    bool // a nested routine jumps to one of the labels
 }
 
 func (g *gen) errf(format string, args ...any) {
@@ -140,7 +151,7 @@ func (g *gen) line(format string, args ...any) {
 	if len(args) == 0 {
 		g.b.WriteString(format)
 	} else {
-		fmt.Fprintf(&g.b, format, args...)
+		fmt.Fprintf(g.b, format, args...)
 	}
 	g.b.WriteByte('\n')
 }
@@ -188,6 +199,8 @@ func (g *gen) file() string {
 func (g *gen) program(p *ast.Program) {
 	g.names = map[Type]string{}
 	g.emitted = map[*obj]bool{}
+	g.typeNames = map[string]bool{}
+	g.noteTypeNames(p.Types, p.Routines)
 	g.classify(p)
 	g.reserveRuntime()
 	if g.c.usedInput {
@@ -200,21 +213,24 @@ func (g *gen) program(p *ast.Program) {
 		g.line("var %s rtText", g.hoist("output"))
 		g.line("var rtProgramOutput *rtText")
 	}
-	if g.c.farGoto {
-		g.line("var _unwind *int")
-	}
 	g.top = true
 	g.emitConsts(p.Consts)
 	g.bindTypes(p.Types)
 	for _, d := range p.Vars {
 		g.goType(g.typ(d.Type))
 	}
-	g.emitVars(p.Vars)
+	locals := g.emitGlobals(p.Vars)
 	g.top = false
+	// The program block is active once, so its label counter can be a program
+	// variable. A routine with a goto to one of its labels stays a Go function.
+	frames := g.openFrames(&p.Block)
 	g.nameLifted(p.Routines)
 	g.emitLifted(p.Routines)
 	g.line("func main() {")
 	g.ind++
+	g.use(runtime.PartStop)
+	g.line("defer rtStop()")
+	top := g.b.Len()
 	if g.c.usedInput {
 		g.line("%s = rtInput()", g.hoist("input"))
 		g.line("rtProgramInput = &%s", g.hoist("input"))
@@ -223,50 +239,112 @@ func (g *gen) program(p *ast.Program) {
 		g.line("%s = rtOutput()", g.hoist("output"))
 		g.line("rtProgramOutput = &%s", g.hoist("output"))
 		g.line("defer %s.Flush()", g.hoist("output"))
+		if g.c.usedInput {
+			g.line("rtProgramInput.FlushFirst(rtProgramOutput)")
+		}
 	}
-	g.bindFiles(p.Files)
-	g.finish(blk{labels: p.Labels, routines: p.Routines, body: p.Body})
+	g.pushUses()
+	for _, o := range locals {
+		name := g.hoist(o.name)
+		g.line("var %s %s", name, g.goType(o.typ))
+		g.track(o, name)
+	}
+	g.bindFiles(g.c.files)
+	g.finish(&p.Block, nil, frames)
 	g.ind--
 	g.line("}")
+	if g.part&(runtime.PartText|runtime.PartFile) != 0 {
+		// Only now it is known that there are files. rtStop ends the program,
+		// so it has to run after the files are closed.
+		text := g.b.String()
+		g.b.Reset()
+		g.b.WriteString(text[:top] + "\tdefer rtCleanup()\n" + text[top:])
+	}
 }
 
-type blk struct {
-	labels   []string
-	consts   []*ast.ConstDef
-	types    []*ast.TypeDef
-	vars     []*ast.Decl
-	routines []ast.Routine
-	body     []ast.Stmt
-	result   Type
-	files    []string
-}
-
-func (g *gen) block(b blk) {
-	g.emitConsts(b.consts)
-	g.bindTypes(b.types)
-	for _, d := range b.vars {
+func (g *gen) block(b *ast.Block, result Type) {
+	g.emitConsts(b.Consts)
+	g.bindTypes(b.Types)
+	for _, d := range b.Vars {
 		g.goType(g.typ(d.Type))
 	}
-	g.emitVars(b.vars)
-	g.bindFiles(b.files)
-	g.finish(b)
+	g.emitVars(b.Vars)
+	g.finish(b, result, g.openFrames(b))
 }
 
-func (g *gen) finish(b blk) {
-	frames := g.collectFrames(b.body)
-	for _, f := range frames {
-		g.line("var %s int = %d", f.pc, f.first)
+// openFrames collects the labels of b and declares the label counter.
+func (g *gen) openFrames(b *ast.Block) []*labFrame {
+	frames := g.collectFrames(b.Body)
+	if len(frames) > 0 && labeled(b.Body) {
+		// Only labels of the block's own statement list can be reached
+		// from a nested routine, and that list has the first frame.
+		f := frames[0]
+		f.far = jumpsInto(b.Routines, b.Labels)
+		if f.far {
+			g.line("var %s int = %d", f.pc, f.first)
+		}
 	}
 	g.frames = append(g.frames, frames...)
+	return frames
+}
+
+// finish writes the routines and the statements of b. result is the type of
+// the function that b belongs to, or nil.
+func (g *gen) finish(b *ast.Block, result Type, frames []*labFrame) {
+	savedLabels, savedJumps := g.labels, g.jumps
+	g.labels, g.jumps = b.Labels, map[string]bool{}
+	eachGoto(b.Body, func(l string) { g.jumps[l] = true })
 	savedReady, savedAt := g.ready, g.frameAt
 	g.ready, g.frameAt = frames, 0
-	g.emitRoutines(b.routines)
-	g.statements(b.body, b.labels)
+	g.emitRoutines(b.Routines)
+	g.statements(b.Body)
 	g.discardUses()
 	g.frames = g.frames[:len(g.frames)-len(frames)]
 	g.ready, g.frameAt = savedReady, savedAt
-	if b.result != nil {
+	g.labels, g.jumps = savedLabels, savedJumps
+	if result != nil {
 		g.line("return %s", g.resultVar(g.fn))
+	}
+}
+
+// jumpsInto reports that a routine, or one nested in it, has a goto to one of
+// labels. A routine that declares the same label hides it.
+func jumpsInto(routines []*ast.Routine, labels []string) bool {
+	for _, r := range routines {
+		var visible []string
+		for _, l := range labels {
+			if !hasLabel(r.Labels, l) {
+				visible = append(visible, l)
+			}
+		}
+		if len(visible) == 0 {
+			continue
+		}
+		found := false
+		eachGoto(r.Body, func(l string) { found = found || hasLabel(visible, l) })
+		if found || jumpsInto(r.Routines, visible) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasLabel(labels []string, l string) bool {
+	for _, x := range labels {
+		if x == l {
+			return true
+		}
+	}
+	return false
+}
+
+// eachGoto calls f with the label of every goto in body.
+func eachGoto(body []ast.Stmt, f func(label string)) {
+	for _, s := range body {
+		if s, ok := s.(*ast.Goto); ok {
+			f(s.Label)
+		}
+		eachGoto(ast.Inner(s), f)
 	}
 }
 
@@ -286,6 +364,13 @@ func (g *gen) track(o *obj, name string) {
 	}
 	f.name[o] = name
 	f.objs = append(f.objs, o)
+}
+
+// trackLocal tracks a declaration of the routine being written.
+func (g *gen) trackLocal(name, goName string) {
+	if !g.top && g.fn != nil && g.fn.inner != nil {
+		g.track(g.fn.inner.objs[name], goName)
+	}
 }
 
 // noteUse records a use of o. A plain assignment of the whole variable does not.
@@ -319,14 +404,43 @@ func (g *gen) discardUses() {
 func (g *gen) emitConsts(defs []*ast.ConstDef) {
 	for _, d := range defs {
 		name := g.declName(d.Name)
-		v := g.value(d.Value)
+		v := ""
+		if u, ok := d.Value.(*ast.Unary); ok && u.Op == "-" {
+			// Go calculates a const itself, so it cannot call rtSub here.
+			// The negative value of a constant never overflows.
+			v = "-" + g.value(u.X)
+		} else {
+			v = g.value(d.Value)
+		}
 		// A string constant is an array, which Go cannot put in a const.
 		if _, ok := stringLen(g.op(d.Value).typ); ok {
 			g.line("var %s = %s", name, v)
+			g.trackLocal(d.Name, name)
 			continue
 		}
 		g.line("const %s = %s", name, v)
 	}
+}
+
+// emitGlobals declares the program variables and returns those that main
+// declares itself. Go keeps a local in a register, but not a global. An array
+// or a record gains little, and a large one would only grow the stack.
+func (g *gen) emitGlobals(defs []*ast.Decl) (locals []*obj) {
+	for _, d := range defs {
+		t := g.goType(g.typ(d.Type))
+		for _, name := range d.Names {
+			var o *obj
+			if g.prog != nil {
+				o = g.prog.objs[name]
+			}
+			if o != nil && !g.shared[o] && simpleOrPointer(o.typ) {
+				locals = append(locals, o)
+				continue
+			}
+			g.line("var %s %s", g.hoist(name), t)
+		}
+	}
+	return locals
 }
 
 func (g *gen) emitVars(defs []*ast.Decl) {
@@ -335,18 +449,53 @@ func (g *gen) emitVars(defs []*ast.Decl) {
 		for _, name := range d.Names {
 			n := g.declName(name)
 			g.line("var %s %s", n, t)
-			if !g.top && g.fn != nil && g.fn.inner != nil {
-				g.track(g.fn.inner.objs[name], n)
-			}
+			g.trackLocal(name, n)
+			g.closeFiles(n, g.typ(d.Type))
 		}
 	}
+}
+
+// closeFiles closes the files in the local variable v when its routine ends.
+func (g *gen) closeFiles(v string, t Type) {
+	if isFile(t) {
+		g.line("defer %s.Close()", v)
+		return
+	}
+	if !containsFile(t) {
+		return
+	}
+	var walk func(v string, t Type)
+	walk = func(v string, t Type) {
+		switch t := t.(type) {
+		case *arrayType:
+			i := g.fresh()
+			g.line("for %s := range %s {", i, v)
+			g.ind++
+			walk(v+"["+i+"]", t.elem)
+			g.ind--
+			g.line("}")
+		case *recordType:
+			for _, f := range t.fields {
+				if containsFile(f.typ) {
+					walk(v+"."+g.goName(f.name), f.typ)
+				}
+			}
+		default:
+			g.line("%s.Close()", v)
+		}
+	}
+	g.line("defer func() {")
+	g.ind++
+	walk(v, t)
+	g.ind--
+	g.line("}()")
 }
 
 func (g *gen) declName(name string) string {
 	if g.top {
 		return g.hoist(name)
 	}
-	return g.goName(name)
+	return g.valName(name)
 }
 
 // hoist is the Go name of a program-level declaration. The name is chosen
@@ -358,24 +507,26 @@ func (g *gen) hoist(name string) string {
 	if n, ok := g.level[name]; ok {
 		return n
 	}
-	n := g.unique(g.goName(name))
+	n := g.unique(g.valName(name))
 	g.level[name] = n
 	return n
 }
 
+// reserveRuntime keeps global names away from func main and the imports.
 func (g *gen) reserveRuntime() {
-	for _, n := range runtimeNames {
+	// Other runtime names have an upper-case letter, which no name from a
+	// Pascal program has.
+	g.reserve("main")
+	g.reserve("init")
+	for _, n := range runtime.Imports() {
 		g.reserve(n)
 	}
 }
 
 func (g *gen) bindFiles(files []string) {
 	for _, name := range files {
-		if name == "input" || name == "output" {
-			continue
-		}
 		g.use(runtime.PartText)
-		id := g.goName(name)
+		id := g.valName(name)
 		if n, ok := g.level[name]; ok {
 			id = n
 		}
@@ -385,8 +536,8 @@ func (g *gen) bindFiles(files []string) {
 
 // emitRoutines writes the routines that close over this activation.
 // Routines that do not are package-level functions, emitted by emitLifted.
-func (g *gen) emitRoutines(rs []ast.Routine) {
-	var closed []ast.Routine
+func (g *gen) emitRoutines(rs []*ast.Routine) {
+	var closed []*ast.Routine
 	for _, r := range rs {
 		if g.closed(g.c.sigOf[r]) {
 			closed = append(closed, r)
@@ -400,7 +551,7 @@ func (g *gen) emitRoutines(rs []ast.Routine) {
 	}
 }
 
-func (g *gen) funcVar(r ast.Routine) {
+func (g *gen) funcVar(r *ast.Routine) {
 	o := g.c.sigOf[r]
 	if o == nil || g.emitted[o] {
 		return
@@ -410,12 +561,12 @@ func (g *gen) funcVar(r ast.Routine) {
 	parts := g.sigParts(o.params)
 	res := ""
 	if o.kind == kindFunc {
-		res = " " + g.resultGo(o.typ, o.params)
+		res = " " + g.goType(o.typ)
 	}
 	g.line("var %s func(%s)%s", g.fnName(o), strings.Join(parts, ", "), res)
 }
 
-func (g *gen) funcBody(r ast.Routine) {
+func (g *gen) funcBody(r *ast.Routine) {
 	if !g.c.bodyOf[r] {
 		return
 	}
@@ -427,20 +578,13 @@ func (g *gen) funcBody(r ast.Routine) {
 	parts := g.sigParts(o.params)
 	res := ""
 	var result Type
-	b := blk{}
-	switch r := r.(type) {
-	case *ast.Proc:
-		b = blk{labels: r.Labels, consts: r.Consts, types: r.Types, vars: r.Vars, routines: r.Routines, body: r.Body}
-	case *ast.Func:
+	if r.Func {
 		result = o.typ
-		res = " " + g.resultGo(result, o.params)
-		b = blk{labels: r.Labels, consts: r.Consts, types: r.Types, vars: r.Vars, routines: r.Routines, body: r.Body, result: result}
+		res = " " + g.goType(result)
 	}
 	prevFn, prevDepth := g.fn, g.depth
-	prevActive := g.active
 	g.fn = o
 	g.depth++
-	g.active = nil
 	if g.closed(o) {
 		g.line("%s = func(%s)%s {", g.fnName(o), strings.Join(parts, ", "), res)
 	} else {
@@ -448,16 +592,14 @@ func (g *gen) funcBody(r ast.Routine) {
 	}
 	g.ind++
 	if result != nil {
-		g.line("var %s %s", g.resultVar(o), g.resultGo(result, o.params))
+		g.line("var %s %s", g.resultVar(o), g.goType(result))
 	}
 	g.pushUses()
-	g.trackParams(o)
 	g.prologue(o.params)
-	g.block(b)
+	g.block(&r.Block, result)
 	g.ind--
 	g.line("}")
 	g.fn, g.depth = prevFn, prevDepth
-	g.active = prevActive
 	if g.closed(o) {
 		// Assignment alone does not count as a use.
 		g.line("_ = %s", g.fnName(o))
@@ -478,28 +620,7 @@ func (g *gen) fnName(o *obj) string {
 	if n, ok := g.fnGo[o]; ok {
 		return n
 	}
-	return g.goName(o.name)
-}
-
-// trackParams records the routine's parameters and bound identifiers.
-func (g *gen) trackParams(o *obj) {
-	if o == nil {
-		return
-	}
-	for _, p := range o.params {
-		name := g.goName(p.name)
-		if g.copies(p) {
-			name = "_" + name
-		}
-		var ob *obj
-		if o.inner != nil {
-			ob = o.inner.objs[p.name]
-		}
-		g.track(ob, name)
-		for _, b := range p.bounds {
-			g.track(b, g.goName(b.name))
-		}
-	}
+	return g.valName(o.name)
 }
 
 func (g *gen) reserve(name string) {
@@ -509,18 +630,7 @@ func (g *gen) reserve(name string) {
 	g.taken[g.goName(name)] = true
 }
 
-// runtimeNames are package-level names the bundled runtime keeps.
-// A lifted routine must not reuse them, or func main.
-var runtimeNames = []string{
-	"main", "init", "store", "remember", "openStore", "fill", "pad",
-	"fitScientific", "signedSci", "structField", "writeVal", "readVal",
-}
-
-func (g *gen) nameLifted(rs []ast.Routine) {
-	g.nameLiftedList(rs)
-}
-
-func (g *gen) nameLiftedList(rs []ast.Routine) {
+func (g *gen) nameLifted(rs []*ast.Routine) {
 	for _, r := range rs {
 		o := g.c.sigOf[r]
 		if o != nil && g.c.bodyOf[r] && !g.closed(o) {
@@ -528,20 +638,20 @@ func (g *gen) nameLiftedList(rs []ast.Routine) {
 				g.fnGo = map[*obj]string{}
 			}
 			if _, ok := g.fnGo[o]; !ok {
-				g.fnGo[o] = g.unique(g.goName(o.name))
+				g.fnGo[o] = g.global(g.valName(o.name), o.block == g.prog)
 			}
 		}
-		g.nameLiftedList(nestedRoutines(r))
+		g.nameLifted(r.Routines)
 	}
 }
 
-func (g *gen) emitLifted(rs []ast.Routine) {
+func (g *gen) emitLifted(rs []*ast.Routine) {
 	for _, r := range rs {
 		o := g.c.sigOf[r]
 		if o != nil && g.c.bodyOf[r] && !g.closed(o) {
 			g.funcBody(r)
 		}
-		g.emitLifted(nestedRoutines(r))
+		g.emitLifted(r.Routines)
 	}
 }
 
@@ -552,60 +662,30 @@ type routInfo struct {
 	refs   []*obj
 }
 
-func nestedRoutines(r ast.Routine) []ast.Routine {
-	switch r := r.(type) {
-	case *ast.Proc:
-		return r.Routines
-	case *ast.Func:
-		return r.Routines
-	default:
-		return nil
-	}
-}
-
-func routineLabels(r ast.Routine) []string {
-	switch r := r.(type) {
-	case *ast.Proc:
-		return r.Labels
-	case *ast.Func:
-		return r.Labels
-	default:
-		return nil
-	}
-}
-
 // classify marks routines that use an enclosing activation.
 // A routine that only uses program variables can be a Go function,
 // which the compiler can inline. A nested routine that reads its
 // parent's variables stays a function variable.
 func (g *gen) classify(p *ast.Program) {
 	g.closure = map[*obj]bool{}
-	for _, r := range p.Routines {
-		if o := g.c.sigOf[r]; o != nil && o.block != nil {
-			g.prog = o.block
-			break
-		}
-	}
-	if g.prog == nil {
-		for _, op := range g.c.raw {
-			o := op.obj
-			if o != nil && o.block != nil && o.block.parent != nil && o.block.parent.parent == nil {
-				g.prog = o.block
-				break
-			}
-		}
-	}
+	g.shared = map[*obj]bool{}
+	g.bodies = map[*obj]*ast.Routine{}
+	g.prog = g.c.prog
 	var infos []*routInfo
-	var walk func(ast.Routine, *routInfo)
-	walk = func(r ast.Routine, parent *routInfo) {
+	var walk func(*ast.Routine, *routInfo)
+	walk = func(r *ast.Routine, parent *routInfo) {
 		o := g.c.sigOf[r]
 		if o == nil || !g.c.bodyOf[r] {
 			return
 		}
-		info := &routInfo{obj: o, parent: parent, labels: routineLabels(r)}
-		g.scanRoutine(o, r, info)
+		g.bodies[o] = r
+		info := &routInfo{obj: o, parent: parent, labels: r.Labels}
+		for _, d := range r.Consts {
+			g.scanExprs([]ast.Expr{d.Value}, info)
+		}
+		g.scanStmts(r.Body, info)
 		infos = append(infos, info)
-		for _, n := range nestedRoutines(r) {
+		for _, n := range r.Routines {
 			walk(n, info)
 		}
 	}
@@ -630,193 +710,52 @@ func (g *gen) classify(p *ast.Program) {
 	}
 }
 
-func (g *gen) scanRoutine(o *obj, r ast.Routine, info *routInfo) {
-	var consts []*ast.ConstDef
-	var types []*ast.TypeDef
-	var vars []*ast.Decl
-	var body []ast.Stmt
-	switch r := r.(type) {
-	case *ast.Proc:
-		consts, types, vars, body = r.Consts, r.Types, r.Vars, r.Body
-	case *ast.Func:
-		consts, types, vars, body = r.Consts, r.Types, r.Vars, r.Body
-	default:
-		return
-	}
-	for _, d := range consts {
-		g.scanExpr(o, d.Value, info)
-	}
-	for _, d := range types {
-		g.scanType(o, d.Type, info)
-	}
-	for _, d := range vars {
-		g.scanType(o, d.Type, info)
-	}
-	g.scanStmts(o, body, routineLabels(r), info)
-}
-
-func (g *gen) scanStmts(o *obj, body []ast.Stmt, labels []string, info *routInfo) {
+func (g *gen) scanStmts(body []ast.Stmt, info *routInfo) {
 	for _, s := range body {
-		g.scanStmt(o, s, labels, info)
-	}
-}
-
-func (g *gen) scanStmt(o *obj, s ast.Stmt, labels []string, info *routInfo) {
-	if s == nil {
-		return
-	}
-	switch s := s.(type) {
-	case *ast.Assign:
-		g.scanExpr(o, s.Left, info)
-		g.scanExpr(o, s.Value, info)
-	case *ast.Read:
-		for _, v := range s.Vars {
-			g.scanExpr(o, v, info)
+		if s == nil {
+			continue
 		}
-	case *ast.Call:
 		g.noteRoutine(g.c.callOf[s], info)
-		for _, a := range s.Args {
-			g.scanExpr(o, a, info)
-		}
-	case *ast.Write:
-		for _, a := range s.Args {
-			g.scanExpr(o, a.Value, info)
-			g.scanExpr(o, a.Width, info)
-			g.scanExpr(o, a.Frac, info)
-		}
-	case *ast.Compound:
-		g.scanStmts(o, s.Body, labels, info)
-	case *ast.If:
-		g.scanExpr(o, s.Cond, info)
-		g.scanStmt(o, s.Then, labels, info)
-		g.scanStmt(o, s.Else, labels, info)
-	case *ast.While:
-		g.scanExpr(o, s.Cond, info)
-		g.scanStmt(o, s.Body, labels, info)
-	case *ast.Repeat:
-		g.scanStmts(o, s.Body, labels, info)
-		g.scanExpr(o, s.Cond, info)
-	case *ast.For:
-		g.scanExpr(o, s.From, info)
-		g.scanExpr(o, s.To, info)
-		g.scanStmt(o, s.Body, labels, info)
-	case *ast.Case:
-		g.scanExpr(o, s.Expr, info)
-		for _, arm := range s.Arms {
-			for _, lab := range arm.Labels {
-				g.scanExpr(o, lab, info)
-			}
-			g.scanStmt(o, arm.Stmt, labels, info)
-		}
-	case *ast.With:
-		for _, rec := range s.Recs {
-			g.scanExpr(o, rec, info)
-		}
-		g.scanStmt(o, s.Body, labels, info)
-	case *ast.Labeled:
-		g.scanStmt(o, s.Stmt, labels, info)
-	case *ast.Goto:
-		if !listed(s.Label, labels) {
+		if s, ok := s.(*ast.Goto); ok && !hasLabel(info.labels, s.Label) {
 			g.closeForGoto(info, s.Label)
 		}
+		g.scanExprs(ast.Exprs(s), info)
+		g.scanStmts(ast.Inner(s), info)
+	}
+}
+
+func (g *gen) scanExprs(list []ast.Expr, info *routInfo) {
+	for _, e := range list {
+		if e == nil {
+			continue
+		}
+		g.noteRoutine(g.c.callOf[e], info)
+		if e, ok := e.(*ast.Name); ok {
+			g.noteName(e, info)
+		}
+		g.scanExprs(ast.Operands(e), info)
 	}
 }
 
 // closeForGoto keeps every routine out to the label's block as a closure,
 // so the generated function can store the target frame. The block that
-// declares the label stays a normal function.
+// declares the label stays a normal function. A label of the program needs no
+// closure.
 func (g *gen) closeForGoto(info *routInfo, label string) {
-	for cur := info; cur != nil; cur = cur.parent {
+	to := info.parent
+	for to != nil && !hasLabel(to.labels, label) {
+		to = to.parent
+	}
+	if to == nil {
+		return
+	}
+	for cur := info; cur != to; cur = cur.parent {
 		g.closure[cur.obj] = true
-		if cur.parent != nil && listed(label, cur.parent.labels) {
-			return
-		}
 	}
 }
 
-func listed(name string, labels []string) bool {
-	for _, lab := range labels {
-		if lab == name {
-			return true
-		}
-	}
-	return false
-}
-
-func (g *gen) scanExpr(o *obj, e ast.Expr, info *routInfo) {
-	if e == nil {
-		return
-	}
-	switch e := e.(type) {
-	case *ast.Name:
-		g.noteName(o, e, info)
-	case *ast.CallExpr:
-		g.noteRoutine(g.c.callOf[e], info)
-		for _, a := range e.Args {
-			g.scanExpr(o, a, info)
-		}
-	case *ast.Paren:
-		g.scanExpr(o, e.X, info)
-	case *ast.Unary:
-		g.scanExpr(o, e.X, info)
-	case *ast.Binary:
-		g.scanExpr(o, e.Left, info)
-		g.scanExpr(o, e.Right, info)
-	case *ast.Indexed:
-		g.scanExpr(o, e.Base, info)
-		for _, ix := range e.Indexes {
-			g.scanExpr(o, ix, info)
-		}
-	case *ast.Select:
-		g.scanExpr(o, e.Base, info)
-	case *ast.Deref:
-		g.scanExpr(o, e.Base, info)
-	case *ast.SetLit:
-		for _, el := range e.Elems {
-			g.scanExpr(o, el.Low, info)
-			g.scanExpr(o, el.High, info)
-		}
-	}
-}
-
-func (g *gen) scanType(o *obj, t ast.Type, info *routInfo) {
-	switch t := t.(type) {
-	case *ast.Subrange:
-		g.scanExpr(o, t.Low, info)
-		g.scanExpr(o, t.High, info)
-	case *ast.Array:
-		for _, ix := range t.Index {
-			g.scanType(o, ix, info)
-		}
-		g.scanType(o, t.Elem, info)
-	case *ast.Set:
-		g.scanType(o, t.Base, info)
-	case *ast.File:
-		g.scanType(o, t.Elem, info)
-	case *ast.Record:
-		g.scanFields(o, t.Fields, info)
-	}
-}
-
-func (g *gen) scanFields(o *obj, f *ast.FieldList, info *routInfo) {
-	if f == nil {
-		return
-	}
-	for _, field := range f.Fixed {
-		g.scanType(o, field.Type, info)
-	}
-	if f.Variant == nil {
-		return
-	}
-	for _, arm := range f.Variant.Arms {
-		for _, lab := range arm.Labels {
-			g.scanExpr(o, lab, info)
-		}
-		g.scanFields(o, arm.Fields, info)
-	}
-}
-
-func (g *gen) noteName(routine *obj, e *ast.Name, info *routInfo) {
+func (g *gen) noteName(e *ast.Name, info *routInfo) {
+	routine := info.obj
 	op := g.op(e)
 	o := op.obj
 	if o == nil {
@@ -828,6 +767,9 @@ func (g *gen) noteName(routine *obj, e *ast.Name, info *routInfo) {
 	}
 	switch o.kind {
 	case kindVar:
+		if o.block == g.prog {
+			g.shared[o] = true
+		}
 		if g.captures(routine, o) {
 			g.closeForCapture(info, o)
 		}
@@ -883,7 +825,14 @@ func (g *gen) closeForCapture(info *routInfo, v *obj) {
 }
 
 func (g *gen) noteRoutine(o *obj, info *routInfo) {
-	if o == nil || o.param || o.predef != "" {
+	if o == nil || o.predef != "" {
+		return
+	}
+	if o.param {
+		// It is a variable of the routine that has the parameter.
+		if g.captures(info.obj, o) {
+			g.closeForCapture(info, o)
+		}
 		return
 	}
 	if o.kind != kindProc && o.kind != kindFunc {
@@ -911,7 +860,7 @@ func (g *gen) sigParts(ps []*parm) []string {
 	for i := 0; i < len(ps); {
 		p := ps[i]
 		if p.schema == nil {
-			name := g.goName(p.name)
+			name := g.valName(p.name)
 			switch p.kind {
 			case parmProc:
 				parts = append(parts, name+" "+g.funcType(p.params, nil))
@@ -931,16 +880,12 @@ func (g *gen) sigParts(ps []*parm) []string {
 			grp = append(grp, ps[i])
 			i++
 		}
-		elem := g.goType(scalarOf(grp[0].typ))
+		elem := g.goType(grp[0].schema.leaf())
 		for _, q := range grp {
-			name := g.goName(q.name)
-			if g.copies(q) {
-				name = "_" + name
-			}
-			parts = append(parts, name+" *"+elem)
+			parts = append(parts, g.valName(q.name)+" *"+elem)
 		}
 		for _, b := range grp[0].bounds {
-			parts = append(parts, g.goName(b.name)+" "+g.goType(b.typ))
+			parts = append(parts, g.valName(b.name)+" "+g.goType(b.typ))
 		}
 	}
 	return parts
@@ -951,448 +896,17 @@ func (g *gen) funcType(ps []*parm, result Type) string {
 	if result == nil {
 		return "func(" + strings.Join(parts, ", ") + ")"
 	}
-	return "func(" + strings.Join(parts, ", ") + ") " + g.resultGo(result, ps)
+	return "func(" + strings.Join(parts, ", ") + ") " + g.goType(result)
 }
 
-// resultGo is the Go type of a function result. A parameter can hide the
-// result type's name, as in function f(t: integer): t, so a clash uses the
-// type's representation instead of that name.
-func (g *gen) resultGo(result Type, ps []*parm) string {
-	name := g.goType(result)
-	for _, p := range ps {
-		if g.goName(p.name) != name {
-			continue
-		}
-		if _, ok := result.(*subrangeType); ok {
-			return g.basicGo(result)
-		}
-		return g.underlying(result)
-	}
-	return name
-}
-
+// prologue copies the conformant value parameters that need it.
 func (g *gen) prologue(ps []*parm) {
 	for _, p := range ps {
-		if !g.copies(p) {
-			continue
+		if g.copies(p) {
+			g.use(runtime.PartMem)
+			name := g.valName(p.name)
+			g.line("%s = rtCopy(%s, %s)", name, name, g.sizeExpr(p.bounds))
 		}
-		g.use(runtime.PartMem)
-		elem := g.goType(scalarOf(p.typ))
-		n := g.sizeExpr(p.bounds)
-		buf := "_buf" + g.goName(p.name)
-		nn := "_n" + g.goName(p.name)
-		src := "_" + g.goName(p.name)
-		dst := g.goName(p.name)
-		if g.fn != nil && g.fn.inner != nil {
-			g.noteUse(g.fn.inner.objs[p.name])
-		}
-		g.line("%s := int(%s)", nn, n)
-		g.line("%s := make([]%s, %s)", buf, elem, nn)
-		g.line("if %s > 0 { rtMove(%s, &%s[0], %s) }", nn, src, buf, nn)
-		g.line("var %s *%s", dst, elem)
-		g.line("if %s > 0 { %s = &%s[0] }", nn, dst, buf)
-		g.line("_ = %s", dst)
-		g.line("_ = %s", buf)
-	}
-}
-
-// noteConfCopy decides which conformant value parameters of r must be copied.
-// A parameter is copied unless every use that can be seen only reads it.
-func (g *gen) noteConfCopy(r ast.Routine) {
-	o := g.c.sigOf[r]
-	if o == nil || !g.c.bodyOf[r] {
-		return
-	}
-	var routines []ast.Routine
-	var body []ast.Stmt
-	switch r := r.(type) {
-	case *ast.Proc:
-		routines, body = r.Routines, r.Body
-	case *ast.Func:
-		routines, body = r.Routines, r.Body
-	default:
-		return
-	}
-	if g.copyOf == nil {
-		g.copyOf = map[*parm]bool{}
-	}
-	for _, p := range o.params {
-		if p.schema == nil || p.kind != parmValue {
-			continue
-		}
-		g.copyOf[p] = g.confWritten(p, routines, body)
-	}
-}
-
-// copies reports that p is a conformant value parameter whose body may
-// change it. Anything not proved read-only is copied.
-func (g *gen) copies(p *parm) bool {
-	if p == nil || p.schema == nil || p.kind != parmValue {
-		return false
-	}
-	if g.copyOf == nil {
-		return true
-	}
-	written, ok := g.copyOf[p]
-	if !ok {
-		return true
-	}
-	return written
-}
-
-func (g *gen) confWritten(p *parm, routines []ast.Routine, body []ast.Stmt) bool {
-	if g.stmtsWrite(p, body) {
-		return true
-	}
-	for _, r := range routines {
-		if g.routineWrites(p, r) {
-			return true
-		}
-	}
-	return false
-}
-
-func (g *gen) routineWrites(p *parm, r ast.Routine) bool {
-	switch r := r.(type) {
-	case *ast.Proc:
-		return g.confWritten(p, r.Routines, r.Body)
-	case *ast.Func:
-		return g.confWritten(p, r.Routines, r.Body)
-	default:
-		return true
-	}
-}
-
-func (g *gen) stmtsWrite(p *parm, body []ast.Stmt) bool {
-	for _, s := range body {
-		if g.stmtWrites(p, s) {
-			return true
-		}
-	}
-	return false
-}
-
-func (g *gen) stmtWrites(p *parm, s ast.Stmt) bool {
-	switch s := s.(type) {
-	case nil:
-		return false
-	case *ast.Assign:
-		return g.mentions(p, s.Left) || g.exprWrites(p, s.Left) || g.exprWrites(p, s.Value)
-	case *ast.Read:
-		for _, v := range s.Vars {
-			if g.mentions(p, v) || g.exprWrites(p, v) {
-				return true
-			}
-		}
-		return false
-	case *ast.Call:
-		return g.callWrites(p, s, s.Args)
-	case *ast.Write:
-		for _, a := range s.Args {
-			if g.exprWrites(p, a.Value) || g.exprWrites(p, a.Width) || g.exprWrites(p, a.Frac) {
-				return true
-			}
-		}
-		return false
-	case *ast.Compound:
-		return g.stmtsWrite(p, s.Body)
-	case *ast.If:
-		return g.exprWrites(p, s.Cond) || g.stmtWrites(p, s.Then) || g.stmtWrites(p, s.Else)
-	case *ast.While:
-		return g.exprWrites(p, s.Cond) || g.stmtWrites(p, s.Body)
-	case *ast.Repeat:
-		return g.stmtsWrite(p, s.Body) || g.exprWrites(p, s.Cond)
-	case *ast.For:
-		return g.exprWrites(p, s.From) || g.exprWrites(p, s.To) || g.stmtWrites(p, s.Body)
-	case *ast.Case:
-		if g.exprWrites(p, s.Expr) {
-			return true
-		}
-		for _, arm := range s.Arms {
-			for _, lab := range arm.Labels {
-				if g.exprWrites(p, lab) {
-					return true
-				}
-			}
-			if g.stmtWrites(p, arm.Stmt) {
-				return true
-			}
-		}
-		return false
-	case *ast.With:
-		for _, rec := range s.Recs {
-			if g.exprWrites(p, rec) {
-				return true
-			}
-		}
-		return g.stmtWrites(p, s.Body)
-	case *ast.Labeled:
-		return g.stmtWrites(p, s.Stmt)
-	default:
-		return false
-	}
-}
-
-func (g *gen) exprWrites(p *parm, e ast.Expr) bool {
-	if e == nil {
-		return false
-	}
-	switch e := e.(type) {
-	case *ast.CallExpr:
-		return g.callWrites(p, e, e.Args)
-	case *ast.Paren:
-		return g.exprWrites(p, e.X)
-	case *ast.Unary:
-		return g.exprWrites(p, e.X)
-	case *ast.Binary:
-		return g.exprWrites(p, e.Left) || g.exprWrites(p, e.Right)
-	case *ast.Indexed:
-		if g.exprWrites(p, e.Base) {
-			return true
-		}
-		for _, ix := range e.Indexes {
-			if g.exprWrites(p, ix) {
-				return true
-			}
-		}
-		return false
-	case *ast.Select:
-		return g.exprWrites(p, e.Base)
-	case *ast.Deref:
-		return g.exprWrites(p, e.Base)
-	case *ast.SetLit:
-		for _, el := range e.Elems {
-			if g.exprWrites(p, el.Low) || g.exprWrites(p, el.High) {
-				return true
-			}
-		}
-		return false
-	default:
-		return false
-	}
-}
-
-func (g *gen) callWrites(p *parm, node any, args []ast.Expr) bool {
-	o := g.c.callOf[node]
-	if o == nil || o.predef != "" {
-		if g.predefWrites(p, o, args) {
-			return true
-		}
-		for _, a := range args {
-			if g.exprWrites(p, a) {
-				return true
-			}
-		}
-		return false
-	}
-	ai := 0
-	for i := 0; i < len(o.params) && ai < len(args); {
-		prm := o.params[i]
-		if prm.schema == nil {
-			if prm.kind == parmVar && g.mentions(p, args[ai]) || g.exprWrites(p, args[ai]) {
-				return true
-			}
-			ai++
-			i++
-			continue
-		}
-		sec := prm.section
-		for i < len(o.params) && o.params[i].schema != nil && o.params[i].section == sec {
-			q := o.params[i]
-			if ai < len(args) {
-				if q.kind == parmVar && g.mentions(p, args[ai]) || g.exprWrites(p, args[ai]) {
-					return true
-				}
-				ai++
-			}
-			i++
-		}
-	}
-	if o != nil && o.predef == "" && g.writesOuter(o, map[*obj]bool{}) {
-		return true
-	}
-	return false
-}
-
-// writesOuter reports that o assigns a variable that is not its own.
-// A value conformant array is then copied, because that variable may be
-// the actual parameter.
-func (g *gen) writesOuter(o *obj, seen map[*obj]bool) bool {
-	if o == nil || o.at == nil || seen[o] {
-		return false
-	}
-	seen[o] = true
-	var body []ast.Stmt
-	var nested []ast.Routine
-	switch r := o.at.(type) {
-	case *ast.Proc:
-		body, nested = r.Body, r.Routines
-	case *ast.Func:
-		body, nested = r.Body, r.Routines
-	default:
-		return true
-	}
-	if g.outerStmts(o, body, seen) {
-		return true
-	}
-	for _, r := range nested {
-		if g.writesOuter(g.c.sigOf[r], seen) {
-			return true
-		}
-	}
-	return false
-}
-
-func (g *gen) outerStmts(o *obj, body []ast.Stmt, seen map[*obj]bool) bool {
-	for _, s := range body {
-		if g.outerStmt(o, s, seen) {
-			return true
-		}
-	}
-	return false
-}
-
-func (g *gen) outerStmt(o *obj, s ast.Stmt, seen map[*obj]bool) bool {
-	switch s := s.(type) {
-	case nil:
-		return false
-	case *ast.Assign:
-		return g.outerTarget(o, s.Left) || g.outerCalls(o, s.Left, seen) || g.outerCalls(o, s.Value, seen)
-	case *ast.Read:
-		for _, v := range s.Vars {
-			if g.outerTarget(o, v) || g.outerCalls(o, v, seen) {
-				return true
-			}
-		}
-		return false
-	case *ast.Call:
-		return g.outerCall(o, s, s.Args, seen)
-	case *ast.Write:
-		if o2 := g.c.callOf[s]; o2 != nil && o2.predef == "" && g.writesOuter(o2, seen) {
-			return true
-		}
-		for _, a := range s.Args {
-			if g.outerCalls(o, a.Value, seen) || g.outerCalls(o, a.Width, seen) || g.outerCalls(o, a.Frac, seen) {
-				return true
-			}
-		}
-		return false
-	case *ast.Compound:
-		return g.outerStmts(o, s.Body, seen)
-	case *ast.If:
-		return g.outerCalls(o, s.Cond, seen) || g.outerStmt(o, s.Then, seen) || g.outerStmt(o, s.Else, seen)
-	case *ast.While:
-		return g.outerCalls(o, s.Cond, seen) || g.outerStmt(o, s.Body, seen)
-	case *ast.Repeat:
-		return g.outerStmts(o, s.Body, seen) || g.outerCalls(o, s.Cond, seen)
-	case *ast.For:
-		return g.outerCalls(o, s.From, seen) || g.outerCalls(o, s.To, seen) || g.outerStmt(o, s.Body, seen)
-	case *ast.Case:
-		if g.outerCalls(o, s.Expr, seen) {
-			return true
-		}
-		for _, arm := range s.Arms {
-			for _, lab := range arm.Labels {
-				if g.outerCalls(o, lab, seen) {
-					return true
-				}
-			}
-			if g.outerStmt(o, arm.Stmt, seen) {
-				return true
-			}
-		}
-		return false
-	case *ast.With:
-		for _, rec := range s.Recs {
-			if g.outerCalls(o, rec, seen) {
-				return true
-			}
-		}
-		return g.outerStmt(o, s.Body, seen)
-	case *ast.Labeled:
-		return g.outerStmt(o, s.Stmt, seen)
-	default:
-		return false
-	}
-}
-
-func (g *gen) outerCalls(o *obj, e ast.Expr, seen map[*obj]bool) bool {
-	if e == nil {
-		return false
-	}
-	switch e := e.(type) {
-	case *ast.CallExpr:
-		return g.outerCall(o, e, e.Args, seen)
-	case *ast.Paren:
-		return g.outerCalls(o, e.X, seen)
-	case *ast.Unary:
-		return g.outerCalls(o, e.X, seen)
-	case *ast.Binary:
-		return g.outerCalls(o, e.Left, seen) || g.outerCalls(o, e.Right, seen)
-	case *ast.Indexed:
-		if g.outerCalls(o, e.Base, seen) {
-			return true
-		}
-		for _, ix := range e.Indexes {
-			if g.outerCalls(o, ix, seen) {
-				return true
-			}
-		}
-		return false
-	case *ast.Select:
-		return g.outerCalls(o, e.Base, seen)
-	case *ast.Deref:
-		return g.outerCalls(o, e.Base, seen)
-	case *ast.SetLit:
-		for _, el := range e.Elems {
-			if g.outerCalls(o, el.Low, seen) || g.outerCalls(o, el.High, seen) {
-				return true
-			}
-		}
-		return false
-	default:
-		return false
-	}
-}
-
-func (g *gen) outerCall(o *obj, node any, args []ast.Expr, seen map[*obj]bool) bool {
-	if callee := g.c.callOf[node]; callee != nil && callee.predef == "" && callee != o && g.writesOuter(callee, seen) {
-		return true
-	}
-	for _, a := range args {
-		if g.outerCalls(o, a, seen) {
-			return true
-		}
-	}
-	return false
-}
-
-// outerTarget reports that e designates a variable the routine does not own.
-// A var parameter is included, because it may alias the caller's actual.
-func (g *gen) outerTarget(o *obj, e ast.Expr) bool {
-	switch e := e.(type) {
-	case *ast.Paren:
-		return false
-	case *ast.Name:
-		op := g.c.raw[e]
-		if op.obj == nil || op.obj.kind != kindVar {
-			return false
-		}
-		if op.obj.withBase != nil {
-			return g.outerTarget(o, op.obj.withBase)
-		}
-		if op.obj.byRef {
-			return true
-		}
-		return !ownedBy(o, op.obj)
-	case *ast.Indexed:
-		return g.outerTarget(o, e.Base)
-	case *ast.Select:
-		return g.outerTarget(o, e.Base)
-	case *ast.Deref:
-		return g.outerTarget(o, e.Base)
-	default:
-		return false
 	}
 }
 
@@ -1410,59 +924,6 @@ func ownedBy(routine *obj, v *obj) bool {
 	return false
 }
 
-func (g *gen) predefWrites(p *parm, o *obj, args []ast.Expr) bool {
-	if o == nil {
-		for _, a := range args {
-			if g.mentions(p, a) {
-				return true
-			}
-		}
-		return false
-	}
-	switch o.predef {
-	case "pack":
-		return len(args) > 2 && g.mentions(p, args[2])
-	case "unpack":
-		return len(args) > 1 && g.mentions(p, args[1])
-	case "new", "dispose", "rewrite", "reset", "get", "put":
-		return len(args) > 0 && g.mentions(p, args[0])
-	default:
-		return false
-	}
-}
-
-// mentions reports that e is p or a component of p, including a field opened
-// by with from that component.
-func (g *gen) mentions(p *parm, e ast.Expr) bool {
-	if e == nil {
-		return false
-	}
-	switch e := e.(type) {
-	case *ast.Paren:
-		return g.mentions(p, e.X)
-	case *ast.Name:
-		op := g.c.raw[e]
-		if op.obj == nil {
-			return false
-		}
-		if op.obj.schema == p.schema && op.obj.name == p.name && !op.obj.byRef {
-			return true
-		}
-		if op.obj.withBase != nil {
-			return g.mentions(p, op.obj.withBase)
-		}
-		return false
-	case *ast.Indexed:
-		return g.mentions(p, e.Base)
-	case *ast.Select:
-		return g.mentions(p, e.Base)
-	case *ast.Deref:
-		return g.mentions(p, e.Base)
-	default:
-		return false
-	}
-}
-
 func (g *gen) sizeExpr(b []*obj) string {
 	if len(b) < 2 {
 		return "0"
@@ -1476,7 +937,7 @@ func (g *gen) sizeExpr(b []*obj) string {
 	return strings.Join(parts, "*")
 }
 
-func (g *gen) statements(body []ast.Stmt, labels []string) {
+func (g *gen) statements(body []ast.Stmt) {
 	if !labeled(body) {
 		for _, s := range body {
 			g.stmt(s)
@@ -1493,14 +954,19 @@ func (g *gen) statements(body []ast.Stmt, labels []string) {
 	}
 	f := g.ready[g.frameAt]
 	g.frameAt++
+	if !f.far {
+		for _, s := range body {
+			g.listed(s)
+		}
+		return
+	}
+	// A nested routine jumps to a label here. The jump arrives as a panic, so
+	// the list has to be entered again at the label, which goto cannot do.
 	id, loop := f.pc, f.loop
-	prevLoop, prevPC := g.loop, g.pc
-	g.loop, g.pc = loop, id
-	g.active = append(g.active, f)
-	// The counter stays on the last label reached. A loop, or any other
-	// path that enters this list again, has to start at the first segment.
-	// A goto continues at the loop label below and does not pass this reset.
-	g.line("%s = %d", id, f.first)
+	g.use(runtime.PartGoto)
+	g.line("for !func() (_done bool) {")
+	g.ind++
+	g.line("defer rtLand(&%s)", id)
 	g.line("%s:", loop)
 	g.line("for {")
 	g.ind++
@@ -1528,9 +994,59 @@ func (g *gen) statements(body []ast.Stmt, labels []string) {
 	g.line("}")
 	g.ind--
 	g.line("}")
-	g.loop, g.pc = prevLoop, prevPC
-	g.active = g.active[:len(g.active)-1]
-	_ = labels
+	g.line("return true")
+	g.ind--
+	g.line("}() {")
+	g.line("}")
+}
+
+// listed is one statement of a list that has a label or a goto. Go does not
+// allow a goto over a declaration in the same block, so a statement that
+// declares a temporary gets its own block.
+func (g *gen) listed(s ast.Stmt) {
+	if lab, ok := s.(*ast.Labeled); ok {
+		g.label(lab.Label)
+		s = lab.Stmt
+	}
+	outer := g.b
+	g.b = &strings.Builder{}
+	g.stmt(s)
+	text := g.b.String()
+	g.b = outer
+	if declares(text, g.ind) {
+		g.line("{")
+		g.b.WriteString(text)
+		g.line("}")
+		return
+	}
+	g.b.WriteString(text)
+}
+
+// label emits a label. Go rejects one that no goto uses.
+func (g *gen) label(l string) {
+	if g.jumps[l] {
+		g.line("l%s:", l)
+	}
+}
+
+// declares reports that text has a declaration at indentation ind.
+func declares(text string, ind int) bool {
+	tabs := strings.Repeat("\t", ind)
+	for _, line := range strings.Split(text, "\n") {
+		if !strings.HasPrefix(line, tabs) {
+			continue
+		}
+		line = line[ind:]
+		if strings.HasPrefix(line, "var ") {
+			return true
+		}
+		// A temporary is an underscore name, and nothing else at the start
+		// of a line is followed by :=.
+		if i := strings.IndexByte(line, ' '); i > 0 && strings.HasPrefix(line[i:], " := ") {
+			return true
+		}
+	}
+	return false
 }
 
 type seg struct {
@@ -1567,29 +1083,13 @@ func (g *gen) collectFrames(body []ast.Stmt) []*labFrame {
 		}
 	}
 	walk = func(s ast.Stmt) {
-		if s == nil {
-			return
-		}
-		switch s := s.(type) {
-		case *ast.Labeled:
-			walk(s.Stmt)
-		case *ast.Compound:
-			walkBody(s.Body)
-		case *ast.If:
-			walk(s.Then)
-			walk(s.Else)
-		case *ast.While:
-			walk(s.Body)
-		case *ast.Repeat:
-			walkBody(s.Body)
-		case *ast.For:
-			walk(s.Body)
-		case *ast.Case:
-			for _, arm := range s.Arms {
-				walk(arm.Stmt)
+		switch s.(type) {
+		case *ast.Compound, *ast.Repeat:
+			walkBody(ast.Inner(s))
+		default:
+			for _, in := range ast.Inner(s) {
+				walk(in)
 			}
-		case *ast.With:
-			walk(s.Body)
 		}
 	}
 	walkBody(body)
@@ -1642,9 +1142,6 @@ func segments(body []ast.Stmt) []seg {
 	if started {
 		out = append(out, cur)
 	}
-	if len(out) > 1 && out[0].id == 0 && len(out[0].stmts) == 0 {
-		out = out[1:]
-	}
 	return out
 }
 
@@ -1668,7 +1165,7 @@ func (g *gen) stmt(s ast.Stmt) {
 	case *ast.Compound:
 		g.line("{")
 		g.ind++
-		g.statements(s.Body, nil)
+		g.statements(s.Body)
 		g.ind--
 		g.line("}")
 	case *ast.If:
@@ -1692,7 +1189,7 @@ func (g *gen) stmt(s ast.Stmt) {
 	case *ast.Repeat:
 		g.line("for {")
 		g.ind++
-		g.statements(s.Body, nil)
+		g.statements(s.Body)
 		g.line("if %s {", g.value(s.Cond))
 		g.ind++
 		g.line("break")
@@ -1714,35 +1211,14 @@ func (g *gen) stmt(s ast.Stmt) {
 // labeledStmt is a label on one statement, such as the else branch
 // 6: case ... of false: goto 6. A statement list owns its own labels.
 func (g *gen) labeledStmt(s *ast.Labeled) {
-	n, err := strconv.Atoi(s.Label)
-	if err != nil {
-		g.stmt(s.Stmt)
-		return
+	g.label(s.Label)
+	// The frame is here only while the statement is generated, because a goto
+	// from outside may not enter it.
+	if n, err := strconv.Atoi(s.Label); err == nil {
+		g.frames = append(g.frames, &labFrame{depth: g.depth, labels: map[int]bool{n: true}})
+		defer func() { g.frames = g.frames[:len(g.frames)-1] }()
 	}
-	f := &labFrame{
-		pc:     fmt.Sprintf("_pc%d", g.n),
-		loop:   fmt.Sprintf("_L%d", g.n),
-		first:  n,
-		depth:  g.depth,
-		labels: map[int]bool{n: true},
-	}
-	g.n++
-	g.frames = append(g.frames, f)
-	g.active = append(g.active, f)
-	prevLoop, prevPC := g.loop, g.pc
-	g.loop, g.pc = f.loop, f.pc
-	g.line("var %s = %d", f.pc, n)
-	g.line("%s:", f.loop)
-	g.line("for {")
-	g.ind++
 	g.stmt(s.Stmt)
-	g.line("break %s", f.loop)
-	g.ind--
-	g.line("}")
-	g.line("_ = %s", f.pc)
-	g.loop, g.pc = prevLoop, prevPC
-	g.active = g.active[:len(g.active)-1]
-	g.frames = g.frames[:len(g.frames)-1]
 }
 
 func (g *gen) gotoStmt(s *ast.Goto) {
@@ -1751,52 +1227,26 @@ func (g *gen) gotoStmt(s *ast.Goto) {
 		g.errf("goto %s is not in a labeled block", s.Label)
 		return
 	}
-	var target *labFrame
+	own := hasLabel(g.labels, s.Label)
 	for i := len(g.frames) - 1; i >= 0; i-- {
-		if g.frames[i].labels[n] {
-			target = g.frames[i]
-			break
+		f := g.frames[i]
+		if !f.labels[n] || own != (f.depth == g.depth) {
+			continue
 		}
-	}
-	if target == nil {
-		g.errf("goto %s is not in a labeled block", s.Label)
+		if !own {
+			g.use(runtime.PartGoto)
+			g.line("rtJump(&%s, %d)", f.pc, n)
+			return
+		}
+		if f.far {
+			g.line("%s = %d", f.pc, n)
+			g.line("continue %s", f.loop)
+			return
+		}
+		g.line("goto l%s", s.Label)
 		return
 	}
-	g.line("%s = %d", target.pc, n)
-	if target.depth == g.depth {
-		g.line("continue %s", target.loop)
-		return
-	}
-	g.line("_unwind = &%s", target.pc)
-	g.ret()
-}
-
-func (g *gen) ret() {
-	if g.fn != nil && g.fn.kind == kindFunc {
-		g.line("return %s", g.resultVar(g.fn))
-		return
-	}
-	g.line("return")
-}
-
-func (g *gen) afterCall() {
-	if !g.c.farGoto {
-		return
-	}
-	for i := len(g.active) - 1; i >= 0; i-- {
-		f := g.active[i]
-		g.line("if _unwind == &%s {", f.pc)
-		g.ind++
-		g.line("_unwind = nil")
-		g.line("continue %s", f.loop)
-		g.ind--
-		g.line("}")
-	}
-	g.line("if _unwind != nil {")
-	g.ind++
-	g.ret()
-	g.ind--
-	g.line("}")
+	g.errf("goto %s is not in a labeled block", s.Label)
 }
 
 func (g *gen) resultVar(o *obj) string {
@@ -1815,14 +1265,14 @@ func (g *gen) assign(left, right ast.Expr) {
 	dst := g.op(left)
 	if dst.fn {
 		name := g.resultVar(dst.obj)
-		rhs := g.checked(dst.typ, g.op(right).typ, g.value(right))
+		rhs := g.checked(dst.typ, g.value(right))
 		g.line("%s = %s", name, g.cast(g.op(right).typ, dst.typ, rhs))
 		return
 	}
 	if g.assignArray(left, right) {
 		return
 	}
-	rhs := g.checked(dst.typ, g.op(right).typ, g.value(right))
+	rhs := g.checked(dst.typ, g.value(right))
 	g.line("%s = %s", g.storeTarget(left), g.cast(g.op(right).typ, dst.typ, rhs))
 }
 
@@ -1838,24 +1288,28 @@ func (g *gen) assignArray(left, right ast.Expr) bool {
 		return false
 	}
 	g.use(runtime.PartMem)
-	g.line("rtMove(%s, %s, int(%s))", g.elemPtr(rv), g.elemPtr(lv), g.viewCount(lv))
+	schema := lv.conf
+	if schema == nil {
+		schema = rv.conf
+	}
+	g.line("rtMove(%s, %s, %s)", g.elemPtr(rv, schema), g.elemPtr(lv, schema), g.viewCount(lv, schema))
 	return true
 }
 
-func (g *gen) elemPtr(v arrView) string {
+func (g *gen) elemPtr(v arrView, schema *confSchema) string {
 	if v.conf != nil {
 		return v.place
 	}
-	return "&(" + zeros(v.place, v.typ) + ")"
+	return "&(" + v.place + strings.Repeat("[0]", schema.depth()) + ")"
 }
 
-func (g *gen) viewCount(v arrView) string {
+func (g *gen) viewCount(v arrView, schema *confSchema) string {
 	if v.conf != nil {
 		return g.sizeExpr(v.bnds)
 	}
 	n := 1
 	t := v.typ
-	for {
+	for i := schema.depth(); i > 0; i-- {
 		a, ok := t.(*arrayType)
 		if !ok {
 			break
@@ -1874,30 +1328,30 @@ func (g *gen) viewCount(v arrView) string {
 	return strconv.Itoa(n)
 }
 
-// checked emits a range test for rhs when one is required, and returns the
-// expression that holds the value. A subrange store and a set whose base is
-// known are tested. Other values are returned unchanged.
-func (g *gen) checked(dst, src Type, rhs string) string {
+// checked is rhs with a range test around it when one is required. A
+// subrange store and a set whose base is known are tested. The test is part
+// of the expression, so it runs when and as often as the expression does.
+func (g *gen) checked(dst Type, rhs string) string {
 	if !g.opt.Range {
 		return rhs
 	}
 	if lo, hi, ok := subrangeSpan(dst); ok {
-		tmp := g.fresh()
-		g.line("%s := %s", tmp, rhs)
 		g.use(runtime.PartBase)
-		g.line("rtInRange(%s, %s, %s)", g.asIntGo(src, tmp), g.intLit(lo), g.intLit(hi))
-		return tmp
+		switch host(dst) {
+		case booleanType:
+			return fmt.Sprintf("(rtInRange(rtB2I(%s), %s, %s) != 0)", rhs, g.intLit(lo), g.intLit(hi))
+		case charType:
+			// Go would take a character literal for a rune.
+			return fmt.Sprintf("rtInRange[uint8](%s, %s, %s)", rhs, g.intLit(lo), g.intLit(hi))
+		default:
+			return fmt.Sprintf("rtInRange(%s, %s, %s)", rhs, g.intLit(lo), g.intLit(hi))
+		}
 	}
 	if st, ok := dst.(*setType); ok {
-		lo, hi, ok := ordinalSpan(st.base)
-		if !ok {
-			return rhs
+		if lo, hi, ok := ordinalSpan(st.base); ok {
+			g.use(runtime.PartBase)
+			return fmt.Sprintf("rtSetFit(rtBits(%s), %s, %s)", rhs, g.intLit(lo), g.intLit(hi))
 		}
-		tmp := g.fresh()
-		g.line("%s := %s", tmp, rhs)
-		g.use(runtime.PartBase)
-		g.line("rtSetFit(rtBits(%s), %s, %s)", tmp, g.intLit(lo), g.intLit(hi))
-		return tmp
 	}
 	return rhs
 }
@@ -1916,44 +1370,77 @@ func (g *gen) forStmt(s *ast.For) {
 	if o != nil && o.typ != nil {
 		t = o.typ
 	}
-	name := g.goName(s.Name)
+	name := g.valName(s.Name)
 	if o != nil && o.block == g.prog && g.prog != nil {
 		name = g.hoist(o.name)
 	}
 	g.noteUse(o)
-	gt := g.goType(t)
-	a, b := g.fresh(), g.fresh()
-	g.line("{")
-	g.ind++
-	g.line("var %s %s = %s", a, gt, g.cast(g.op(s.From).typ, t, g.value(s.From)))
-	g.line("var %s %s = %s", b, gt, g.cast(g.op(s.To).typ, t, g.value(s.To)))
-	g.line("%s = %s", name, a)
+	from := g.cast(g.op(s.From).typ, t, g.value(s.From))
+	to := g.cast(g.op(s.To).typ, t, g.value(s.To))
 	op := "<="
 	if s.Down {
 		op = ">="
 	}
-	g.line("if %s {", g.rel(name, b, t, op))
+	if g.canPass(s, t) {
+		g.line("for %s = %s; %s %s %s; %s {", name, from, name, op, to, step(name, t, s.Down))
+		g.ind++
+		g.stmt(s.Body)
+		g.ind--
+		g.line("}")
+		return
+	}
+	// The variable must not go past the last value, which can be the largest
+	// one there is.
+	a, b := g.fresh(), g.fresh()
+	g.line("{")
+	g.ind++
+	// Two statements, because Go could call a function in the last value before
+	// it reads a variable in the first one.
+	g.line("var %s %s = %s", a, g.goType(t), from)
+	g.line("var %s %s = %s", b, g.goType(t), to)
+	g.line("if %s {", g.rel(a, b, t, op))
 	g.ind++
 	if lo, hi, ok := subrangeSpan(t); ok && g.opt.Range {
 		g.use(runtime.PartBase)
-		g.line("rtInRange(%s, %s, %s)", g.asIntGo(t, name), g.intLit(lo), g.intLit(hi))
+		g.line("rtInRange(%s, %s, %s)", g.asIntGo(t, a), g.intLit(lo), g.intLit(hi))
 		g.line("rtInRange(%s, %s, %s)", g.asIntGo(t, b), g.intLit(lo), g.intLit(hi))
 	}
-	g.line("for {")
+	g.line("for %s = %s; ; %s {", name, a, step(name, t, s.Down))
 	g.ind++
 	g.stmt(s.Body)
 	g.line("if %s == %s {", name, b)
 	g.ind++
 	g.line("break")
-	g.ind--
-	g.line("}")
-	g.bump(name, t, s.Down)
-	g.ind--
-	g.line("}")
-	g.ind--
-	g.line("}")
-	g.ind--
-	g.line("}")
+	for i := 0; i < 4; i++ {
+		g.ind--
+		g.line("}")
+	}
+}
+
+// canPass reports that the variable of the loop, whose type is t, can hold the
+// value after a constant last one, so a plain Go loop ends.
+func (g *gen) canPass(s *ast.For, t Type) bool {
+	last := g.op(s.To).val
+	if !knownInt(last) {
+		return false
+	}
+	if lo, hi, ok := subrangeSpan(t); ok && g.opt.Range {
+		first := g.op(s.From).val
+		if !knownInt(first) || first.n < lo || first.n > hi || last.n < lo || last.n > hi {
+			return false
+		}
+	}
+	switch host(t) {
+	case booleanType:
+		return false
+	case charType:
+		return s.Down && last.n > 0 || !s.Down && last.n < 255
+	case integerType:
+		// This holds for an int of 32 bits too.
+		return last.n > -math.MaxInt32 && last.n < math.MaxInt32
+	default:
+		return true
+	}
 }
 
 func (g *gen) rel(left, right string, t Type, op string) string {
@@ -1970,20 +1457,25 @@ func (g *gen) rel(left, right string, t Type, op string) string {
 	}
 }
 
-func (g *gen) bump(name string, t Type, down bool) {
-	if host(t) == booleanType {
-		g.line("%s = !%s", name, name)
-		return
+// step is the Go statement that takes a loop variable to the next value.
+func step(name string, t Type, down bool) string {
+	switch {
+	case host(t) == booleanType:
+		return name + " = !" + name
+	case down:
+		return name + "--"
+	default:
+		return name + "++"
 	}
-	if down {
-		g.line("%s = %s - 1", name, name)
-		return
-	}
-	g.line("%s = %s + 1", name, name)
 }
 
 func (g *gen) caseStmt(s *ast.Case) {
-	g.line("switch %s {", g.value(s.Expr))
+	v := g.value(s.Expr)
+	if op := g.op(s.Expr); host(op.typ) == charType && op.val != nil {
+		// A character constant is a rune in Go, the labels need not be.
+		v = "uint8(" + v + ")"
+	}
+	g.line("switch %s {", v)
 	for _, arm := range s.Arms {
 		labs := make([]string, len(arm.Labels))
 		for i, lab := range arm.Labels {
@@ -2006,35 +1498,45 @@ func (g *gen) caseStmt(s *ast.Case) {
 func (g *gen) withStmt(s *ast.With) {
 	for _, rec := range s.Recs {
 		tmp := g.fresh()
-		g.line("%s := &(%s)", tmp, g.lvalue(rec))
+		place := "&(" + g.lvalue(rec) + ")"
+		if n, ok := unparen(rec).(*ast.Name); ok && place == "&((*"+g.valName(n.Ident)+"))" {
+			// A variable parameter is a pointer that is never nil.
+			place = g.valName(n.Ident)
+		}
+		g.line("%s := %s", tmp, place)
 		g.withTmp[rec] = tmp
 	}
 	g.withLive = append(g.withLive, s.Recs...)
 	g.stmt(s.Body)
 	g.withLive = g.withLive[:len(g.withLive)-len(s.Recs)]
 	for _, rec := range s.Recs {
-		g.line("_ = %s", g.withTmp[rec])
+		if tmp := g.withTmp[rec]; !g.tmpUsed[tmp] {
+			g.line("_ = %s", tmp)
+		}
 	}
 }
 
-// withRef reports that an active with statement holds the variable p^.
-// Disposing that pointer removes a variable the with still names.
-func (g *gen) withRef(p ast.Expr) bool {
-	name, ok := p.(*ast.Name)
+// withVar is the Go variable that points to rec, a record of a with statement.
+func (g *gen) withVar(rec ast.Expr) string {
+	tmp := g.withTmp[rec]
+	g.tmpUsed[tmp] = true
+	return tmp
+}
+
+// withRefs is the variables of the active with statements that p could point
+// to. It is an error to dispose of one: ISO 7185, 6.5.4.
+func (g *gen) withRefs(p Type) []string {
+	ptr, ok := p.(*pointerType)
 	if !ok {
-		return false
+		return nil
 	}
+	var out []string
 	for _, rec := range g.withLive {
-		d, ok := rec.(*ast.Deref)
-		if !ok {
-			continue
-		}
-		n, ok := d.Base.(*ast.Name)
-		if ok && n.Ident == name.Ident {
-			return true
+		if _, ok := unparen(rec).(*ast.Deref); ok && sameType(ptr.base, g.op(rec).typ) {
+			out = append(out, g.withVar(rec))
 		}
 	}
-	return false
+	return out
 }
 
 func (g *gen) callStmt(s *ast.Call) {
@@ -2044,7 +1546,6 @@ func (g *gen) callStmt(s *ast.Call) {
 		return
 	}
 	g.line("%s", g.call(o, s.Args))
-	g.afterCall()
 }
 
 func (g *gen) call(o *obj, args []ast.Expr) string {
@@ -2076,7 +1577,7 @@ func (g *gen) callArgs(ps []*parm, args []ast.Expr) []string {
 			case parmVar:
 				out = append(out, g.addr(args[ai]))
 			default:
-				v := g.checked(p.typ, g.op(args[ai]).typ, g.value(args[ai]))
+				v := g.checked(p.typ, g.value(args[ai]))
 				out = append(out, g.cast(g.op(args[ai]).typ, p.typ, v))
 			}
 			ai++
@@ -2094,13 +1595,14 @@ func (g *gen) callArgs(ps []*parm, args []ast.Expr) []string {
 			if ai >= len(args) {
 				break
 			}
-			ptr, dyn, nums := g.scalarPtr(args[ai])
+			ptr, dyn, nums := g.elemsOf(args[ai], q.schema)
 			out = append(out, ptr)
 			if gi == 0 {
 				if dyn != nil {
 					for bi, b := range q.bounds {
 						if bi < len(dyn) {
-							bounds = append(bounds, g.fromInt(b.typ, dyn[bi]))
+							// The bounds of a conformant array are known only now.
+							bounds = append(bounds, g.checked(b.typ, g.fromInt(b.typ, dyn[bi])))
 						}
 					}
 				} else {
@@ -2123,7 +1625,7 @@ func (g *gen) addr(e ast.Expr) string {
 		op := g.op(e)
 		if op.obj != nil && op.obj.byRef && op.obj.withBase == nil && op.obj.schema == nil {
 			g.noteUse(op.obj)
-			return g.goName(n.Ident)
+			return g.valName(n.Ident)
 		}
 	}
 	return "&(" + g.lvalue(e) + ")"
@@ -2140,7 +1642,6 @@ func (g *gen) predefStmt(name string, args []ast.Expr) {
 		g.line("%s.%s()", g.lvalue(args[0]), meth)
 	case "readln":
 		g.use(runtime.PartText)
-		g.flushOutput()
 		g.line("rtProgramInput.ReadLn()")
 	case "writeln":
 		g.use(runtime.PartText)
@@ -2167,17 +1668,47 @@ func (g *gen) predefStmt(name string, args []ast.Expr) {
 		if len(args) < 1 {
 			return
 		}
+		g.use(runtime.PartBase)
 		op := g.op(args[0])
-		if g.withRef(args[0]) {
-			g.line("panic(\"dispose\")")
+		refs := g.withRefs(op.typ)
+		if len(refs) == 0 {
+			if op.vr {
+				v := g.lvalue(args[0])
+				if _, ok := unparen(args[0]).(*ast.Name); !ok {
+					// The variable is accessed once.
+					p := g.fresh()
+					g.line("%s := &(%s)", p, v)
+					v = "*" + p
+				}
+				g.line("%s = rtDisposed(%s)", v, v)
+			} else {
+				// The pointer is a temporary. Nothing remains to clear.
+				g.line("rtDisposed(%s)", g.value(args[0]))
+			}
 			return
 		}
-		if !op.vr {
-			// The pointer is a temporary. Nothing remains to clear.
-			g.line("_ = %s", g.value(args[0]))
-			return
+		// The argument is evaluated once.
+		p, v := g.fresh(), g.value(args[0])
+		if op.vr {
+			g.line("%s := &(%s)", p, g.lvalue(args[0]))
+			v = "*" + p
+		} else {
+			g.line("%s := %s", p, v)
+			v = p
 		}
-		g.line("%s = nil", g.storeTarget(args[0]))
+		for i, ref := range refs {
+			refs[i] = v + " == " + ref
+		}
+		g.line("if %s {", strings.Join(refs, " || "))
+		g.ind++
+		g.line("panic(\"dispose of a variable in use by with\")")
+		g.ind--
+		g.line("}")
+		if op.vr {
+			g.line("%s = rtDisposed(%s)", v, v)
+		} else {
+			g.line("rtDisposed(%s)", v)
+		}
 	case "pack":
 		if len(args) != 3 {
 			return
@@ -2198,17 +1729,17 @@ func (g *gen) transfer(unpacked, index, packed ast.Expr, pack bool) {
 	off := g.packOff(unpacked, index)
 	dst, src := g.asSlice(packed), g.asSlice(unpacked)
 	if pack {
-		g.line("rtPack(%s, %s, %s, %t)", dst, src, off, g.opt.Range)
+		g.line("rtPack(%s, %s, %s)", dst, src, off)
 		return
 	}
-	g.line("rtUnpack(%s, %s, %s, %t)", dst, src, off, g.opt.Range)
+	g.line("rtUnpack(%s, %s, %s)", dst, src, off)
 }
 
 func (g *gen) packOff(arr, index ast.Expr) string {
 	v := g.viewOf(arr)
 	if v.conf != nil && len(v.bnds) >= 1 {
 		lo := g.asIntGo(v.bnds[0].typ, g.boundGo(v.bnds[0]))
-		return fmt.Sprintf("int((%s)-(%s))", g.asIntExpr(index), lo)
+		return fmt.Sprintf("(%s)-(%s)", g.asIntExpr(index), lo)
 	}
 	return g.indexOff(g.arrayBase(arr), index)
 }
@@ -2227,7 +1758,7 @@ func (g *gen) asSlice(e ast.Expr) string {
 	lo := g.asIntGo(v.bnds[0].typ, g.boundGo(v.bnds[0]))
 	hi := g.asIntGo(v.bnds[1].typ, g.boundGo(v.bnds[1]))
 	n := fmt.Sprintf("((%s)-(%s)+1)", hi, lo)
-	return fmt.Sprintf("unsafe.Slice(%s, int(%s))", v.place, n)
+	return fmt.Sprintf("unsafe.Slice(%s, %s)", v.place, n)
 }
 
 func (g *gen) arrayBase(e ast.Expr) Type {
@@ -2243,18 +1774,37 @@ func (g *gen) indexOff(index Type, e ast.Expr) string {
 	if !ok {
 		lo = 0
 	}
-	return fmt.Sprintf("int((%s)-(%s))", g.asIntExpr(e), g.intLit(lo))
+	return g.offset(e, lo)
 }
 
-// flushOutput makes a prompt written without a line marker visible
-// before the program waits to read.
-func (g *gen) flushOutput() {
-	if g.c.usedOutput {
-		g.line("rtProgramOutput.Flush()")
+// offset is the zero-based Go index for e when the first index is lo.
+func (g *gen) offset(e ast.Expr, lo int64) string {
+	lit := e
+	if u, ok := lit.(*ast.Unary); ok {
+		lit = u.X
+	}
+	switch lit.(type) {
+	case *ast.Int, *ast.Str:
+		if v := g.op(e).val; knownInt(v) {
+			return g.intLit(v.n - lo)
+		}
+	}
+	v := g.asIntExpr(e)
+	switch {
+	case lo > 0:
+		return v + " - " + g.intLit(lo)
+	case lo < 0:
+		return v + " + " + g.intLit(-lo)
+	default:
+		return v
 	}
 }
 
 func (g *gen) read(s *ast.Read) {
+	if o := g.c.callOf[s]; o != nil {
+		g.line("%s", g.call(o, s.Vars))
+		return
+	}
 	vars := s.Vars
 	file := "rtProgramInput"
 	text := true
@@ -2270,7 +1820,6 @@ func (g *gen) read(s *ast.Read) {
 	}
 	if text {
 		g.use(runtime.PartText)
-		g.flushOutput()
 	} else {
 		g.use(runtime.PartFile)
 	}
@@ -2281,10 +1830,10 @@ func (g *gen) read(s *ast.Read) {
 			case realType:
 				g.line("%s = %s.ReadReal()", g.storeTarget(v), file)
 			case charType:
-				rhs := g.checked(dst, charType, file+".ReadChar()")
+				rhs := g.checked(dst, file+".ReadChar()")
 				g.line("%s = %s", g.storeTarget(v), rhs)
 			default:
-				rhs := g.checked(dst, integerType, file+".ReadInt()")
+				rhs := g.checked(dst, file+".ReadInt()")
 				g.line("%s = %s", g.storeTarget(v), rhs)
 			}
 			continue
@@ -2293,7 +1842,7 @@ func (g *gen) read(s *ast.Read) {
 		if src == nil {
 			src = dst
 		}
-		rhs := g.checked(dst, src, file+".Read()")
+		rhs := g.checked(dst, file+".Read()")
 		g.line("%s = %s", g.storeTarget(v), g.cast(src, dst, rhs))
 	}
 	if s.Ln {
@@ -2308,7 +1857,6 @@ func (g *gen) write(s *ast.Write) {
 			args = append(args, a.Value)
 		}
 		g.line("%s", g.call(o, args))
-		g.afterCall()
 		return
 	}
 	args := s.Args
@@ -2336,7 +1884,7 @@ func (g *gen) write(s *ast.Write) {
 			src := g.op(a.Value).typ
 			rhs := g.value(a.Value)
 			if elem != nil {
-				rhs = g.checked(elem, src, rhs)
+				rhs = g.checked(elem, rhs)
 				rhs = g.cast(src, elem, rhs)
 			}
 			g.line("%s.Write(%s)", file, rhs)
@@ -2349,10 +1897,20 @@ func (g *gen) write(s *ast.Write) {
 	}
 }
 
+// width is a field width or a number of digits. It is an error if it is less
+// than 1: ISO 7185, 6.9.3.1.
+func (g *gen) width(e ast.Expr) string {
+	if v := g.op(e).val; !g.opt.Range || v != nil && v.known && v.n >= 1 {
+		return g.asIntExpr(e)
+	}
+	g.use(runtime.PartBase)
+	return "rtWidth(" + g.asIntExpr(e) + ")"
+}
+
 func (g *gen) writeArg(file string, a ast.WriteArg) {
 	w := "-1"
 	if a.Width != nil {
-		w = "int(" + g.asIntExpr(a.Width) + ")"
+		w = g.width(a.Width)
 	}
 	t := g.op(a.Value).typ
 	switch {
@@ -2361,7 +1919,7 @@ func (g *gen) writeArg(file string, a ast.WriteArg) {
 	case host(t) == realType:
 		f := "-1"
 		if a.Frac != nil {
-			f = "int(" + g.asIntExpr(a.Frac) + ")"
+			f = g.width(a.Frac)
 		}
 		g.line("%s.WriteReal(%s, %s, %s)", file, g.asReal(a.Value), w, f)
 	case host(t) == booleanType:
@@ -2370,7 +1928,7 @@ func (g *gen) writeArg(file string, a ast.WriteArg) {
 		g.line("%s.WriteChar(%s, %s)", file, g.value(a.Value), w)
 	default:
 		if _, ok := stringLen(t); ok {
-			if s, ok := a.Value.(*ast.Str); ok {
+			if s, ok := unparen(a.Value).(*ast.Str); ok {
 				g.line("%s.WriteStr(%s, %s)", file, strconv.Quote(s.Value), w)
 				return
 			}
@@ -2398,38 +1956,14 @@ func (g *gen) predefFun(name string, args []ast.Expr) string {
 		return "rtAbsReal(" + g.asReal(args[0]) + ")"
 	case "sqr":
 		if len(args) == 1 && host(g.op(args[0]).typ) == integerType {
-			if g.opt.Overflow {
-				g.use(runtime.PartBase)
-				return fmt.Sprintf("rtMul(%s, %s, true)", one(), one())
-			}
-			return "(" + one() + " * " + one() + ")"
+			g.use(runtime.PartBase)
+			return fmt.Sprintf("rtSqrInt(%s, %t)", one(), g.opt.Overflow)
 		}
-		v := g.asReal(args[0])
-		return "(" + v + " * " + v + ")"
-	case "sin":
 		g.use(runtime.PartReal)
-		return "rtSin(" + g.asReal(args[0]) + ")"
-	case "cos":
+		return "rtSqrReal(" + g.asReal(args[0]) + ")"
+	case "sin", "cos", "exp", "ln", "sqrt", "arctan", "trunc", "round":
 		g.use(runtime.PartReal)
-		return "rtCos(" + g.asReal(args[0]) + ")"
-	case "exp":
-		g.use(runtime.PartReal)
-		return "rtExp(" + g.asReal(args[0]) + ")"
-	case "ln":
-		g.use(runtime.PartReal)
-		return "rtLn(" + g.asReal(args[0]) + ")"
-	case "sqrt":
-		g.use(runtime.PartReal)
-		return "rtSqrt(" + g.asReal(args[0]) + ")"
-	case "arctan":
-		g.use(runtime.PartReal)
-		return "rtArctan(" + g.asReal(args[0]) + ")"
-	case "trunc":
-		g.use(runtime.PartBase)
-		return "rtTrunc(" + g.asReal(args[0]) + ")"
-	case "round":
-		g.use(runtime.PartReal)
-		return "rtRound(" + g.asReal(args[0]) + ")"
+		return "rt" + strings.ToUpper(name[:1]) + name[1:] + "(" + g.asReal(args[0]) + ")"
 	case "ord":
 		return g.asIntExpr(args[0])
 	case "chr":
@@ -2439,20 +1973,13 @@ func (g *gen) predefFun(name string, args []ast.Expr) string {
 		return g.step(name, args[0])
 	case "odd":
 		return "((" + g.asIntExpr(args[0]) + ") & 1 != 0)"
-	case "eof":
+	case "eof", "eoln":
 		if len(args) == 0 {
 			g.use(runtime.PartText)
 		} else {
 			g.useFile(g.op(args[0]).typ)
 		}
-		return g.fileRecv(args, true) + ".Eof()"
-	case "eoln":
-		if len(args) == 0 {
-			g.use(runtime.PartText)
-		} else {
-			g.useFile(g.op(args[0]).typ)
-		}
-		return g.fileRecv(args, true) + ".Eoln()"
+		return g.fileRecv(args, true) + map[string]string{"eof": ".Eof()", "eoln": ".Eoln()"}[name]
 	default:
 		g.errf("unknown function %s", name)
 		return "0"
@@ -2484,7 +2011,8 @@ func (g *gen) step(name string, arg ast.Expr) string {
 	}
 	t := g.op(arg).typ
 	lo, hi := "-rtMaxInt", "rtMaxInt"
-	if l, h, ok := ordinalSpan(t); ok {
+	// A subrange counts as its host type here: ISO 7185, 6.7.1.
+	if l, h, ok := ordinalSpan(host(t)); ok {
 		lo, hi = g.intLit(l), g.intLit(h)
 	}
 	g.use(runtime.PartBase)
@@ -2500,7 +2028,7 @@ func (g *gen) value(e ast.Expr) string {
 		return g.value(p.X)
 	}
 	op := g.op(e)
-	if isSetType(op.typ) || isEmptySet(op.typ) {
+	if isSetType(op.typ) || isEmpty(op.typ) {
 		return g.setBits(e)
 	}
 	switch e := e.(type) {
@@ -2512,8 +2040,8 @@ func (g *gen) value(e ast.Expr) string {
 	case *ast.Real:
 		return realLit(e.Text)
 	case *ast.Str:
-		if len([]rune(e.Value)) == 1 {
-			return charLit(int64([]rune(e.Value)[0]))
+		if len(e.Value) == 1 {
+			return charLit(int64(e.Value[0]))
 		}
 		return g.strLit(e.Value)
 	case *ast.Nil:
@@ -2526,9 +2054,11 @@ func (g *gen) value(e ast.Expr) string {
 			return "!(" + x + ")"
 		}
 		if e.Op == "-" {
-			if g.opt.Overflow && host(g.op(e.X).typ) == integerType {
+			// The smallest integer has no negative, which Go rejects.
+			v, neg := g.op(e.X).val, g.op(e).val
+			if host(g.op(e.X).typ) == integerType && (g.opt.Overflow || knownInt(v) && (neg == nil || in32(v) && !in32(neg))) {
 				g.use(runtime.PartBase)
-				return fmt.Sprintf("rtSub(0, %s, true)", x)
+				return fmt.Sprintf("rtSub(0, %s, %t)", x, g.opt.Overflow)
 			}
 			return "(-(" + x + "))"
 		}
@@ -2551,10 +2081,11 @@ func (g *gen) valueName(e *ast.Name) string {
 	op := g.op(e)
 	o := op.obj
 	if o == nil {
-		return g.goName(e.Ident)
+		return g.valName(e.Ident)
 	}
 	switch o.kind {
 	case kindConst:
+		g.noteUse(o)
 		if o.block == nil && o.name == "true" {
 			return "true"
 		}
@@ -2571,7 +2102,7 @@ func (g *gen) valueName(e *ast.Name) string {
 		if o.block == g.prog && g.prog != nil {
 			return g.hoist(o.name)
 		}
-		return g.goName(o.name)
+		return g.valName(o.name)
 	case kindVar:
 		return g.lvalue(e)
 	case kindFunc:
@@ -2586,7 +2117,7 @@ func (g *gen) valueName(e *ast.Name) string {
 		if o.kind == kindProc {
 			return g.fnName(o)
 		}
-		return g.goName(o.name)
+		return g.valName(o.name)
 	}
 }
 
@@ -2595,12 +2126,12 @@ func (g *gen) procArg(n *ast.Name) string {
 	if op.obj != nil && op.obj.predef == "" && (op.obj.kind == kindProc || op.obj.kind == kindFunc) {
 		return g.fnName(op.obj)
 	}
-	return g.goName(n.Ident)
+	return g.valName(n.Ident)
 }
 
 func (g *gen) binary(e *ast.Binary) string {
 	lt, rt := g.op(e.Left).typ, g.op(e.Right).typ
-	if isSetType(lt) || isSetType(rt) || isEmptySet(lt) || isEmptySet(rt) {
+	if isSetType(lt) || isSetType(rt) || isEmpty(lt) || isEmpty(rt) {
 		return g.setOp(e)
 	}
 	ln, lok := stringLen(lt)
@@ -2608,8 +2139,17 @@ func (g *gen) binary(e *ast.Binary) string {
 	if lok && rok && ln == rn && (e.Op == "<" || e.Op == ">" || e.Op == "<=" || e.Op == ">=") {
 		return g.strCmp(e.Op, e.Left, e.Right)
 	}
-	l, r := g.value(e.Left), g.value(e.Right)
-	real := host(lt) == realType || host(rt) == realType
+	// An integer operand is converted when the operation is on reals.
+	side := g.value
+	if e.Op == "/" || host(lt) == realType || host(rt) == realType {
+		side = g.asReal
+	}
+	l, r := side(e.Left), side(e.Right)
+	if e.Op != "/" && (host(lt) == realType || host(rt) == realType) && g.goConst(e.Left) && g.goConst(e.Right) {
+		// Go would calculate with the exact values. A variable is rounded.
+		g.use(runtime.PartBase)
+		l = "rtReal(" + l + ")"
+	}
 	switch e.Op {
 	case "and":
 		return g.boolOp("&&", l, r)
@@ -2617,62 +2157,96 @@ func (g *gen) binary(e *ast.Binary) string {
 		return g.boolOp("||", l, r)
 	case "/":
 		g.use(runtime.PartBase)
-		return fmt.Sprintf("rtQuo(%s, %s)", g.asReal(e.Left), g.asReal(e.Right))
+		return fmt.Sprintf("rtQuo(%s, %s)", l, r)
 	case "div":
+		if d := g.op(e.Right).val; knownInt(d) && d.n == 0 {
+			// Go rejects this division even where it is not reached.
+			g.use(runtime.PartBase)
+			return fmt.Sprintf("rtDivZero(%s)", l)
+		} else if g.opt.Overflow && (!knownInt(d) || d.n == -1) {
+			g.use(runtime.PartBase)
+			return fmt.Sprintf("rtDiv(%s, %s)", l, r)
+		}
 		return "(" + l + " / " + r + ")"
 	case "mod":
 		g.use(runtime.PartBase)
 		return fmt.Sprintf("rtMod(%s, %s)", l, r)
 	case "+", "-", "*":
-		if real {
-			return "(" + g.asReal(e.Left) + " " + e.Op + " " + g.asReal(e.Right) + ")"
-		}
-		if host(lt) == integerType && (g.opt.Overflow || g.constOverflow(e.Op, e.Left, e.Right)) {
+		if host(lt) == integerType && host(rt) == integerType && (g.opt.Overflow || g.constOverflow(e.Op, e.Left, e.Right)) {
 			g.use(runtime.PartBase)
 			fn := map[string]string{"+": "Add", "-": "Sub", "*": "Mul"}[e.Op]
 			return fmt.Sprintf("rt%s(%s, %s, %t)", fn, l, r, g.opt.Overflow)
 		}
 		return "(" + l + " " + e.Op + " " + r + ")"
 	case "=":
-		return "(" + g.cmpSide(e.Left, real) + " == " + g.cmpSide(e.Right, real) + ")"
+		return "(" + l + " == " + r + ")"
 	case "<>":
-		return "(" + g.cmpSide(e.Left, real) + " != " + g.cmpSide(e.Right, real) + ")"
+		return "(" + l + " != " + r + ")"
 	case "<", ">", "<=", ">=":
 		if host(lt) == booleanType || host(rt) == booleanType {
 			g.use(runtime.PartBase)
 			return fmt.Sprintf("(rtB2I(%s) %s rtB2I(%s))", l, e.Op, r)
 		}
-		return "(" + g.cmpSide(e.Left, real) + " " + e.Op + " " + g.cmpSide(e.Right, real) + ")"
+		return "(" + l + " " + e.Op + " " + r + ")"
 	default:
 		g.errf("unknown operator %s", e.Op)
 		return "false"
 	}
 }
 
+// goConst reports that the Go code of the number e can be a Go constant.
+func (g *gen) goConst(e ast.Expr) bool {
+	switch e := e.(type) {
+	case *ast.Paren:
+		return g.goConst(e.X)
+	case *ast.Unary:
+		return g.goConst(e.X)
+	case *ast.Int, *ast.Real, *ast.Str:
+		return true
+	case *ast.Name:
+		o := g.op(e).obj
+		return o != nil && o.kind == kindConst || g.op(e).val != nil
+	case *ast.Binary:
+		// One on reals has a call in it.
+		return host(g.op(e).typ) == integerType && g.goConst(e.Left) && g.goConst(e.Right)
+	case *ast.CallExpr:
+		return g.op(e).val != nil
+	default:
+		return false
+	}
+}
+
 // constOverflow reports that both operands are known integers and the
-// operation does not fit in -maxint..maxint. The call is not a Go constant,
-// so the host compiler does not reject it.
+// operation may not fit in the integer type. The call is not a Go constant,
+// so the host compiler does not reject it. The program can be built for a
+// machine with 32 bits, where maxint has another value than here.
 func (g *gen) constOverflow(op string, left, right ast.Expr) bool {
-	return intOp(op, g.op(left).val, g.op(right).val) == nil &&
-		knownInt(g.op(left).val) && knownInt(g.op(right).val)
+	l, r := g.op(left).val, g.op(right).val
+	if !knownInt(l) || !knownInt(r) {
+		return false
+	}
+	v := intOp(op, l, r)
+	return v == nil || !in32(v) || !in32(l) || !in32(r)
+}
+
+// in32 reports that v is an integer on every machine.
+func in32(v *value) bool {
+	return v.n >= math.MinInt32 && v.n <= math.MaxInt32
 }
 
 func knownInt(v *value) bool {
 	return v != nil && v.known && !v.real
 }
 
-func (g *gen) cmpSide(e ast.Expr, real bool) string {
-	if real && host(g.op(e).typ) == integerType {
-		return g.asReal(e)
-	}
-	return g.value(e)
-}
-
 func (g *gen) boolOp(op, l, r string) string {
 	if !g.opt.CompleteBool {
 		return "(" + l + " " + op + " " + r + ")"
 	}
-	return fmt.Sprintf("func() bool { a := %s; b := %s; return a %s b }()", l, r, op)
+	g.use(runtime.PartBase)
+	if op == "&&" {
+		return "rtAnd(" + l + ", " + r + ")"
+	}
+	return "rtOr(" + l + ", " + r + ")"
 }
 
 func (g *gen) strCmp(op string, l, r ast.Expr) string {
@@ -2697,13 +2271,7 @@ func (g *gen) strCmp(op string, l, r ast.Expr) string {
 // strSlice is the bytes of a Pascal string. A literal is not addressable,
 // so it is stored in a temporary by taking its address.
 func (g *gen) strSlice(e ast.Expr) string {
-	for {
-		p, ok := e.(*ast.Paren)
-		if !ok {
-			break
-		}
-		e = p.X
-	}
+	e = unparen(e)
 	if s, ok := e.(*ast.Str); ok {
 		return "(&" + g.strLit(s.Value) + ")[:]"
 	}
@@ -2713,6 +2281,9 @@ func (g *gen) strSlice(e ast.Expr) string {
 func (g *gen) setOp(e *ast.Binary) string {
 	g.use(runtime.PartBase)
 	if e.Op == "in" {
+		if s, ok := g.ranges(e.Right); ok {
+			return fmt.Sprintf("rtInRanges(%s, %s)", g.asIntExpr(e.Left), s)
+		}
 		return fmt.Sprintf("rtIn(%s, %s)", g.asIntExpr(e.Left), g.setBits(e.Right))
 	}
 	l, r := g.setBits(e.Left), g.setBits(e.Right)
@@ -2737,6 +2308,34 @@ func (g *gen) setOp(e *ast.Binary) string {
 	}
 }
 
+// ranges is the members of a set constructor on the right of in, when one may
+// lie outside the ordinals that a set can hold.
+func (g *gen) ranges(e ast.Expr) (string, bool) {
+	s, ok := unparen(e).(*ast.SetLit)
+	if !ok {
+		return "", false
+	}
+	need := false
+	var list []string
+	for _, el := range s.Elems {
+		if lo, hi, known := g.member(el); known {
+			need = need || lo <= hi && (lo < 0 || hi > 255)
+		} else {
+			need = need || host(g.op(el.Low).typ) == integerType
+		}
+		if el.High == nil {
+			list = append(list, "rtOne("+g.asIntExpr(el.Low)+")")
+			continue
+		}
+		list = append(list, "[2]int{"+g.asIntExpr(el.Low)+", "+g.asIntExpr(el.High)+"}")
+	}
+	return strings.Join(list, ", "), need
+}
+
+func (g *gen) member(el *ast.SetElem) (lo, hi int64, ok bool) {
+	return memberRange(el, func(e ast.Expr) *value { return g.op(e).val })
+}
+
 func (g *gen) setBits(e ast.Expr) string {
 	g.use(runtime.PartBase)
 	switch e := e.(type) {
@@ -2752,35 +2351,84 @@ func (g *gen) setBits(e ast.Expr) string {
 	return "rtBits(" + g.lvalue(e) + ")"
 }
 
+// setLit is a set constructor. The constant members are a value that is known
+// here, and each of the others is a call that adds to it.
 func (g *gen) setLit(e *ast.SetLit) string {
-	if len(e.Elems) == 0 {
-		g.use(runtime.PartBase)
-		return "rtBits{}"
-	}
 	g.use(runtime.PartBase)
-	var b strings.Builder
-	b.WriteString("func() rtBits { b := rtBits{}; ")
+	var bits runtime.Bits
+	var known []string
+	var rest []*ast.SetElem
 	for _, el := range e.Elems {
-		if el.High == nil {
-			fmt.Fprintf(&b, "b = rtIncl(b, %s); ", g.asIntExpr(el.Low))
+		lo, hi, ok := g.member(el)
+		if !ok {
+			rest = append(rest, el)
 			continue
 		}
-		fmt.Fprintf(&b, "b = rtInclRange(b, %s, %s); ", g.asIntExpr(el.Low), g.asIntExpr(el.High))
+		text := pascal(el.Low)
+		if el.High != nil {
+			text += ".." + pascal(el.High)
+		}
+		bits = runtime.InclRange(bits, int(lo), int(hi))
+		known = append(known, text)
 	}
-	b.WriteString("return b }()")
-	return b.String()
+	s := bitsLit(bits)
+	if len(known) > 0 {
+		// Go accepts only UTF-8 in a comment, the program can have any encoding.
+		text := strings.Map(func(r rune) rune {
+			if r < ' ' || r == '\ufeff' || r == utf8.RuneError {
+				return '?'
+			}
+			return r
+		}, strings.Join(known, ", "))
+		s += " /* " + strings.ReplaceAll(text, "*/", "* /") + " */"
+	}
+	for _, el := range rest {
+		if el.High == nil {
+			s = fmt.Sprintf("rtIncl(%s, %s)", s, g.asIntExpr(el.Low))
+			continue
+		}
+		s = fmt.Sprintf("rtInclRange(%s, %s, %s)", s, g.asIntExpr(el.Low), g.asIntExpr(el.High))
+	}
+	return s
+}
+
+// bitsLit is the Go literal of a set, without the zero words at its end.
+func bitsLit(b runtime.Bits) string {
+	n := len(b)
+	for n > 0 && b[n-1] == 0 {
+		n--
+	}
+	words := make([]string, n)
+	for i := range words {
+		words[i] = fmt.Sprintf("%#x", b[i])
+	}
+	return "rtBits{" + strings.Join(words, ", ") + "}"
+}
+
+// pascal is a constant member of a set as the program spells it.
+func pascal(e ast.Expr) string {
+	switch e := e.(type) {
+	case *ast.Int:
+		return e.Text
+	case *ast.Str:
+		return "'" + strings.ReplaceAll(e.Value, "'", "''") + "'"
+	case *ast.Name:
+		return e.Ident
+	case *ast.Unary:
+		return e.Op + pascal(e.X)
+	case *ast.Binary:
+		return pascal(e.Left) + " " + e.Op + " " + pascal(e.Right)
+	case *ast.Paren:
+		return "(" + pascal(e.X) + ")"
+	default:
+		return "?"
+	}
 }
 
 // storeTarget is the left-hand side of an assignment. Storing a whole
 // variable does not count as a use; storing through it does.
 func (g *gen) storeTarget(e ast.Expr) string {
-	for {
-		p, ok := e.(*ast.Paren)
-		if !ok {
-			break
-		}
-		e = p.X
-	}
+	e = unparen(e)
 	if n, ok := e.(*ast.Name); ok {
 		if name, ok := g.bareName(n); ok {
 			return name
@@ -2796,7 +2444,7 @@ func (g *gen) bareName(e *ast.Name) (string, bool) {
 	if o == nil || o.withBase != nil || (o.byRef && o.schema == nil) {
 		return "", false
 	}
-	name := g.goName(e.Ident)
+	name := g.valName(e.Ident)
 	if o.kind == kindVar && o.block == g.prog && g.prog != nil {
 		name = g.hoist(o.name)
 	}
@@ -2806,7 +2454,7 @@ func (g *gen) bareName(e *ast.Name) (string, bool) {
 // boundGo is the Go name of a conformant bound, which is a parameter.
 func (g *gen) boundGo(b *obj) string {
 	g.noteUse(b)
-	return g.goName(b.name)
+	return g.valName(b.name)
 }
 
 func (g *gen) lvalue(e ast.Expr) string {
@@ -2816,11 +2464,10 @@ func (g *gen) lvalue(e ast.Expr) string {
 	case *ast.Name:
 		op := g.op(e)
 		if op.obj != nil && op.obj.withBase != nil {
-			tmp := g.withTmp[op.obj.withBase]
-			return tmp + "." + g.goName(op.obj.field)
+			return g.withVar(op.obj.withBase) + "." + g.goName(op.obj.field)
 		}
 		g.noteUse(op.obj)
-		name := g.goName(e.Ident)
+		name := g.valName(e.Ident)
 		if op.obj != nil && op.obj.kind == kindVar && op.obj.withBase == nil && op.obj.block == g.prog && g.prog != nil {
 			name = g.hoist(op.obj.name)
 		}
@@ -2835,7 +2482,10 @@ func (g *gen) lvalue(e ast.Expr) string {
 	case *ast.Deref:
 		base := g.op(e.Base)
 		switch base.typ.(type) {
-		case *fileType, textType:
+		case textType:
+			// The buffer of a text file is filled only when it is needed.
+			return "(*" + g.lvalue(e.Base) + ".Cur())"
+		case *fileType:
 			return g.lvalue(e.Base) + ".Buf"
 		default:
 			return "(*" + g.lvalue(e.Base) + ")"
@@ -2866,7 +2516,7 @@ func (g *gen) viewOf(e ast.Expr) arrView {
 		op := g.op(e)
 		if op.obj != nil && op.obj.schema != nil {
 			g.noteUse(op.obj)
-			return arrView{place: g.goName(e.Ident), typ: op.obj.typ, conf: op.obj.schema, bnds: op.obj.bounds}
+			return arrView{place: g.valName(e.Ident), typ: op.obj.typ, conf: op.obj.schema, bnds: op.obj.bounds}
 		}
 		return arrView{place: g.lvalue(e), typ: op.typ}
 	default:
@@ -2884,10 +2534,13 @@ func (g *gen) stepIndex(v arrView, ix ast.Expr) arrView {
 		g.use(runtime.PartBase | runtime.PartMem)
 		lo := g.asIntGo(v.bnds[0].typ, g.boundGo(v.bnds[0]))
 		hi := g.asIntGo(v.bnds[1].typ, g.boundGo(v.bnds[1]))
-		diff := fmt.Sprintf("rtIdx(%s, %s, %s, %t)", g.asIntExpr(ix), lo, hi, g.opt.Range)
+		diff := fmt.Sprintf("rtIdx(%s, %s, %s)", g.asIntExpr(ix), lo, hi)
 		stride := g.confStride(a.elem, v.bnds[2:])
-		ptr := fmt.Sprintf("rtElem(%s, (%s)*int(%s))", v.place, diff, stride)
-		if _, ok := a.elem.(*arrayType); ok {
+		if stride != "1" {
+			diff += " * " + stride
+		}
+		ptr := fmt.Sprintf("rtElem(%s, %s)", v.place, diff)
+		if v.conf.nested != nil {
 			return arrView{place: ptr, typ: a.elem, conf: v.conf.nested, bnds: v.bnds[2:]}
 		}
 		return arrView{place: "(*" + ptr + ")", typ: a.elem}
@@ -2897,8 +2550,7 @@ func (g *gen) stepIndex(v arrView, ix ast.Expr) arrView {
 		g.errf("array bounds are not static")
 		lo = 0
 	}
-	off := fmt.Sprintf("int((%s)-(%s))", g.asIntExpr(ix), g.intLit(lo))
-	return arrView{place: v.place + "[" + off + "]", typ: a.elem}
+	return arrView{place: v.place + "[" + g.offset(ix, lo) + "]", typ: a.elem}
 }
 
 func (g *gen) confStride(t Type, bnds []*obj) string {
@@ -2911,15 +2563,17 @@ func (g *gen) confStride(t Type, bnds []*obj) string {
 	return fmt.Sprintf("(((%s)-(%s)+1)*(%s))", hi, lo, g.confStride(a.elem, bnds[2:]))
 }
 
-func (g *gen) scalarPtr(e ast.Expr) (ptr string, dyn []string, nums []int64) {
+// elemsOf is the actual parameter e of a conformant array with that schema:
+// a pointer to its first element, and its bounds, which are expressions when
+// it is a conformant array itself. An element is what follows the last of in
+// the schema, and it can be an array too.
+func (g *gen) elemsOf(e ast.Expr, schema *confSchema) (ptr string, dyn []string, nums []int64) {
 	if p, ok := e.(*ast.Paren); ok {
-		return g.scalarPtr(p.X)
+		return g.elemsOf(p.X, schema)
 	}
-	if s, ok := e.(*ast.Str); ok && len([]rune(s.Value)) != 1 {
-		n := len([]rune(s.Value))
-		tmp := g.fresh()
-		g.line("%s := %s", tmp, g.strLit(s.Value))
-		return "&" + tmp + "[0]", nil, []int64{1, int64(n)}
+	if s, ok := e.(*ast.Str); ok && len(s.Value) != 1 {
+		n := len(s.Value)
+		return "&(&" + g.strLit(s.Value) + ")[0]", nil, []int64{1, int64(n)}
 	}
 	v := g.viewOf(e)
 	if v.conf != nil {
@@ -2930,9 +2584,9 @@ func (g *gen) scalarPtr(e ast.Expr) (ptr string, dyn []string, nums []int64) {
 		}
 		return v.place, dyn, nil
 	}
-	ptr = "&(" + zeros(v.place, v.typ) + ")"
+	ptr = g.elemPtr(v, schema)
 	t := v.typ
-	for {
+	for i := schema.depth(); i > 0; i-- {
 		a, ok := t.(*arrayType)
 		if !ok {
 			break
@@ -2946,17 +2600,6 @@ func (g *gen) scalarPtr(e ast.Expr) (ptr string, dyn []string, nums []int64) {
 		t = a.elem
 	}
 	return ptr, nil, nums
-}
-
-func zeros(place string, t Type) string {
-	for {
-		a, ok := t.(*arrayType)
-		if !ok {
-			return place
-		}
-		place += "[0]"
-		t = a.elem
-	}
 }
 
 func (g *gen) cast(src, dst Type, expr string) string {
@@ -3006,9 +2649,6 @@ func (g *gen) fromInt(t Type, expr string) string {
 		if _, ok := host(t).(*enumType); ok {
 			return g.goType(host(t)) + "(" + expr + ")"
 		}
-		if name, ok := g.names[t]; ok && name != "" && host(t) != t {
-			return expr
-		}
 		return expr
 	}
 }
@@ -3034,15 +2674,14 @@ func (g *gen) intLit(n int64) string {
 }
 
 func (g *gen) strLit(s string) string {
-	rs := []rune(s)
-	g.strs[len(rs)] = true
+	g.strs[len(s)] = true
 	var b strings.Builder
-	fmt.Fprintf(&b, "str%d{", len(rs))
-	for i, r := range rs {
+	fmt.Fprintf(&b, "str%d{", len(s))
+	for i := 0; i < len(s); i++ {
 		if i > 0 {
 			b.WriteByte(',')
 		}
-		b.WriteString(charLit(int64(r)))
+		b.WriteString(charLit(int64(s[i])))
 	}
 	b.WriteByte('}')
 	return b.String()
@@ -3082,23 +2721,25 @@ func (g *gen) typ(t ast.Type) Type {
 	return invalid
 }
 
-func scalarOf(t Type) Type {
-	for {
-		a, ok := t.(*arrayType)
-		if !ok {
-			return t
-		}
-		t = a.elem
+// depth is the number of index types in the schema.
+func (s *confSchema) depth() int {
+	n := 0
+	for ; s != nil; s = s.nested {
+		n++
 	}
+	return n
+}
+
+// leaf is the type of the elements.
+func (s *confSchema) leaf() Type {
+	for s.nested != nil {
+		s = s.nested
+	}
+	return s.elem
 }
 
 func isSetType(t Type) bool {
 	_, ok := t.(*setType)
-	return ok
-}
-
-func isEmptySet(t Type) bool {
-	_, ok := t.(emptySetType)
 	return ok
 }
 
@@ -3108,7 +2749,11 @@ func (g *gen) bindTypes(defs []*ast.TypeDef) {
 	}
 	for _, d := range defs {
 		t := g.typ(d.Type)
-		name := g.unique(g.goName(d.Name))
+		name := g.goName(d.Name)
+		if madeName(d.Name) {
+			name += "_t"
+		}
+		name = g.unique(name)
 		if n, ok := stringLen(t); ok {
 			g.strs[n] = true
 			g.aliases = append(g.aliases, fmt.Sprintf("%s = str%d", name, n))
@@ -3279,6 +2924,16 @@ func (g *gen) basicGo(t Type) string {
 
 // unique keeps two Pascal types that share a spelling from declaring the
 // same Go name. Nested routines can reuse a type name from an outer scope.
+// global is the Go name of a routine or an enumeration constant that is
+// declared at package level. One that belongs to a routine gets a name that no
+// Go variable has, because a variable of an enclosing routine would hide it.
+func (g *gen) global(name string, ofProgram bool) string {
+	if !ofProgram {
+		name += "_"
+	}
+	return g.unique(name)
+}
+
 func (g *gen) unique(name string) string {
 	if g.taken == nil {
 		g.taken = map[string]bool{}
@@ -3316,7 +2971,8 @@ func (g *gen) enumGo(e *enumType, name string) string {
 	if s, ok := g.enumName[k]; ok {
 		return s
 	}
-	s := g.unique(g.goName(name))
+	o := g.prog.objs[name]
+	s := g.global(g.goName(name), o != nil && o.typ == Type(e))
 	g.enumName[k] = s
 	return s
 }
@@ -3335,6 +2991,35 @@ func (g *gen) noteEnum(e *enumType) {
 	}
 	g.names[e] = g.unique("_enum")
 	g.queue = append(g.queue, e)
+}
+
+// valName is the Go name of a variable, constant, parameter or routine. In
+// Pascal it can hide a type that the Go code still names, as in new(p), so
+// it never has the name of a type. No Pascal name has an underscore, and the
+// other names made here end in one, so the result is not in use.
+func (g *gen) valName(s string) string {
+	if g.typeNames[s] || madeName(s) {
+		return s + "_v"
+	}
+	return g.goName(s)
+}
+
+// madeName reports a name that the Go code itself declares.
+func madeName(s string) bool {
+	return s == "maxint" || stringType.MatchString(s)
+}
+
+// stringType is the name of a Go type for the strings of one length.
+var stringType = regexp.MustCompile(`^str[0-9]+$`)
+
+// noteTypeNames collects the name of every type in the program.
+func (g *gen) noteTypeNames(defs []*ast.TypeDef, rs []*ast.Routine) {
+	for _, d := range defs {
+		g.typeNames[d.Name] = true
+	}
+	for _, r := range rs {
+		g.noteTypeNames(r.Types, r.Routines)
+	}
 }
 
 func (g *gen) goName(s string) string {
@@ -3361,5 +3046,5 @@ var reserved = map[string]bool{
 	"copy": true, "delete": true, "imag": true, "len": true, "make": true,
 	"max": true, "min": true, "new": true, "panic": true, "print": true,
 	"println": true, "real": true, "recover": true, "nil": true, "iota": true,
-	"rt": true,
+	"rt": true, "unsafe": true, // unsafe is used in the program itself
 }

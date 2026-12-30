@@ -4,25 +4,25 @@ import (
 	"bytes"
 	"fmt"
 	"go/ast"
-	"go/importer"
 	"go/parser"
 	"go/printer"
 	"go/token"
 	"go/types"
+	"path"
 	"strings"
 )
 
 // Bundle copies the selected pieces of this package into prog, which must be
-// a package-main program. Exported runtime names gain an rt prefix, so rtText
+// a package-main program. Package-level runtime names gain an rt prefix, so rtText
 // is this package's Text. prog calls those names directly and does not import
-// gopas/runtime.
+// github.com/leonhardholz/gopas/runtime.
 func Bundle(prog string, part Part) (string, error) {
-	srcs, cleanup := sources(part)
+	srcs := sources(part)
 	if len(srcs) == 0 {
 		return prog, nil
 	}
 	fset := token.NewFileSet()
-	user, err := parser.ParseFile(fset, "main.go", prog, parser.SkipObjectResolution)
+	user, err := parser.ParseFile(fset, "main.go", prog, parser.ImportsOnly)
 	if err != nil {
 		return "", err
 	}
@@ -37,20 +37,15 @@ func Bundle(prog string, part Part) (string, error) {
 		}
 		files = append(files, f)
 	}
-	if err := prefixExported(fset, files); err != nil {
+	if err := prefixNames(fset, files); err != nil {
 		return "", err
 	}
-	rt := merge(files)
-	rt.Decls = append(rt.Decls, user.Decls...)
 	var buf bytes.Buffer
-	if err := printer.Fprint(&buf, fset, rt); err != nil {
+	if err := printer.Fprint(&buf, fset, merge(files)); err != nil {
 		return "", err
 	}
-	out := buf.String()
-	if cleanup {
-		out = injectCleanup(out)
-	}
-	return out, nil
+	// The program follows as it is, without its package clause.
+	return buf.String() + "\n" + prog[fset.Position(user.Name.End()).Offset:], nil
 }
 
 // merge combines the runtime files into one package-main file.
@@ -89,34 +84,23 @@ func merge(files []*ast.File) *ast.File {
 	return out
 }
 
-// injectCleanup removes temporary files when main returns.
-func injectCleanup(src string) string {
-	i := strings.Index(src, "func main()")
-	if i < 0 {
-		return src
-	}
-	j := strings.Index(src[i:], "{")
-	if j < 0 {
-		return src
-	}
-	j += i + 1
-	return src[:j] + "\n\tdefer rtCleanup()\n" + src[j:]
-}
-
-// prefixExported renames exported package-level declarations to rtName and
-// updates every use of those declarations. Methods keep their names.
-func prefixExported(fset *token.FileSet, files []*ast.File) error {
+// prefixNames renames package-level declarations to rtName and updates every
+// use of those declarations. The letter after rt is upper case, and a name from
+// a Pascal program has none, so the two cannot clash. Methods keep their names.
+func prefixNames(fset *token.FileSet, files []*ast.File) error {
 	info := &types.Info{
 		Defs: make(map[*ast.Ident]types.Object),
 		Uses: make(map[*ast.Ident]types.Object),
 	}
-	pkg, err := (&types.Config{Importer: importer.Default()}).Check("runtime", fset, files, info)
-	if err != nil {
-		return err
-	}
+	// Only the names of this package matter, so the imported ones stay unknown
+	// and the errors about them are ignored. To load the real packages, Go has
+	// to run its go command, which is slow.
+	conf := types.Config{Importer: noImports{}, Error: func(error) {}}
+	pkg, _ := conf.Check("runtime", fset, files, info)
 	names := map[types.Object]string{}
+	taken := map[string]bool{}
 	for _, obj := range info.Defs {
-		if obj == nil || obj.Parent() != pkg.Scope() || !obj.Exported() {
+		if obj == nil || obj.Parent() != pkg.Scope() {
 			continue
 		}
 		if fn, ok := obj.(*types.Func); ok {
@@ -126,7 +110,12 @@ func prefixExported(fset *token.FileSet, files []*ast.File) error {
 				continue
 			}
 		}
-		names[obj] = "rt" + obj.Name()
+		name := "rt" + strings.ToUpper(obj.Name()[:1]) + obj.Name()[1:]
+		if taken[name] {
+			return fmt.Errorf("two runtime names become %s", name)
+		}
+		taken[name] = true
+		names[obj] = name
 	}
 	rename := func(id *ast.Ident, obj types.Object) {
 		if neu, ok := names[obj]; ok {
@@ -140,4 +129,34 @@ func prefixExported(fset *token.FileSet, files []*ast.File) error {
 		rename(id, obj)
 	}
 	return nil
+}
+
+// noImports imports every package as an empty one.
+type noImports struct{}
+
+func (noImports) Import(name string) (*types.Package, error) {
+	pkg := types.NewPackage(name, path.Base(name))
+	pkg.MarkComplete()
+	return pkg, nil
+}
+
+// Imports lists the package names that the runtime may import into a program.
+func Imports() []string {
+	srcs := sources(^Part(0))
+	seen := map[string]bool{}
+	var out []string
+	for _, src := range srcs {
+		f, err := parser.ParseFile(token.NewFileSet(), "", src, parser.ImportsOnly)
+		if err != nil {
+			panic(err)
+		}
+		for _, im := range f.Imports {
+			name := path.Base(strings.Trim(im.Path.Value, `"`))
+			if !seen[name] {
+				seen[name] = true
+				out = append(out, name)
+			}
+		}
+	}
+	return out
 }

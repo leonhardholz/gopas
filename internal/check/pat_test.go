@@ -195,7 +195,8 @@ func realsClose(got, want string) bool {
 	if err1 != nil || err2 != nil {
 		return false
 	}
-	tol := printedULP(want)
+	// 1.235 is one unit from 1.234, but not exactly in binary.
+	tol := printedULP(want) * 1.000001
 	if rel := 1.5e-4 * math.Abs(w); rel > tol {
 		tol = rel
 	}
@@ -227,16 +228,16 @@ func TestPATOutputCheck(t *testing.T) {
 		"Boolean45: s/b:",
 		"     false",
 		"fals",
-		"Real1:   1.5540000000000000E+00 s/b  1.554000e+00",
+		"Real1:   1.5540000000000000E+000 s/b  1.554000e+00",
 		"Real10: 4.2346 s/b 4.2345",
-		"Real32: -3.4430594170275586E-01 s/b -3.44290e-01",
+		"Real32: -3.4430594170275586E-001 s/b -3.44290e-01",
 		"Control17: start good start s/b start good",
 		"File23:",
 		"Test line 1",
 		"Test line 3",
 		"Test line 4",
 		"4567",
-		"-1.2345678900000001E-10",
+		"-1.2345678900000001E-010",
 		"s/b",
 		"Test line 1",
 		"Test line 2",

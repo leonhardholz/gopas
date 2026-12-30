@@ -62,7 +62,7 @@ const (
 	ErrDupLabel         Code = 165
 	ErrUndefLabel       Code = 167
 	ErrLabelNoStmt      Code = 168
-	ErrProgramParamFile Code = 172
+	ErrProgramParamKind Code = 172
 	ErrBadPredef        Code = 174
 	ErrInput            Code = 175
 	ErrNeedOutput       Code = 176
@@ -74,12 +74,12 @@ const (
 	ErrNeedPacked       Code = 197
 	ErrVarType          Code = 199
 	ErrVariantCover     Code = 200
-	ErrCharRange        Code = 203
 	ErrLabelRange       Code = 205
 	ErrWriteKind        Code = 236
 	ErrWriteType        Code = 236
 	ErrDupProgramParam  Code = 301
 	ErrSetSize          Code = 398
+	ErrSetMemberRange   Code = 304
 	ErrConfRange        Code = 401
 	ErrConfType         Code = 402
 	ErrDivType          Code = 403
@@ -203,7 +203,7 @@ var textOf = map[Code]string{
 	ErrDupLabel:         "label '%s' declared twice",
 	ErrUndefLabel:       "label '%s' not declared",
 	ErrLabelNoStmt:      "label '%s' labels no statement",
-	ErrProgramParamFile: "program parameter '%s' is not a file",
+	ErrProgramParamKind: "program parameter '%s' is not a variable",
 	ErrBadPredef:        "unknown procedure '%s'",
 	ErrInput:            "requires input",
 	ErrNeedOutput:       "'%s' requires output",
@@ -215,11 +215,11 @@ var textOf = map[Code]string{
 	ErrNeedPacked:       "'%s' requires a packed array",
 	ErrVarType:          "variable parameter type mismatch",
 	ErrVariantCover:     "variant does not cover '%s'",
-	ErrCharRange:        "character outside the set",
 	ErrLabelRange:       "label out of range",
 	ErrWriteKind:        "type error in write",
 	ErrDupProgramParam:  "program parameter '%s' declared twice",
-	ErrSetSize:          "set base exceeds 256 values",
+	ErrSetSize:          "set base has values outside 0..255",
+	ErrSetMemberRange:   "set member outside 0..255",
 	ErrConfRange:        "conformant bound out of range",
 	ErrConfType:         "conformant array type mismatch",
 	ErrDivType:          "'/' requires reals",
@@ -332,7 +332,7 @@ func Syntax(detail string) (Code, string) {
 func expectedList(raw string) string {
 	raw = strings.ReplaceAll(raw, " or ", ", ")
 	var keep []string
-	for _, part := range strings.Split(raw, ",") {
+	for _, part := range strings.Split(raw, ", ") {
 		part = strings.TrimSpace(part)
 		if part == "" || part == "..." || skipExpected(part) {
 			continue

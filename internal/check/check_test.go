@@ -3,11 +3,12 @@ package check
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
-	"gopas/internal/ast"
-	"gopas/internal/syntax"
+	"github.com/leonhardholz/gopas/internal/ast"
+	"github.com/leonhardholz/gopas/internal/syntax"
 )
 
 func TestOKPrograms(t *testing.T) {
@@ -37,7 +38,22 @@ func TestViolations(t *testing.T) {
 		{"program p(output); procedure q; forward; begin end.", "not completed"},
 		{"program p(output); label 1; begin goto 2 end.", "not declared"},
 		{"program p(output); var f: file of integer; begin f := f end.", "type conflict"},
-		{"program p(f); var f: integer; begin end.", "not a file"},
+		{"program p(f); begin end.", "not a variable"},
+		{"program p(f); type f = integer; begin end.", "not a variable"},
+		{"program p(output); var s: packed array [1..3] of char; procedure q(a, b: packed array [l..h: integer] of char); begin end; begin s := 'abc'; q(s, 'abc') end.", "requires the same type"},
+		{"program p; var a: packed array [1..2, 1..2] of integer; procedure s(var n: integer); begin end; begin s(a[1, 2]) end.", "component of a packed variable"},
+		{"program p; var a: array [1..2] of packed record x: integer end; procedure s(var n: integer); begin end; begin s(a[1].x) end.", "component of a packed variable"},
+		{"program p(input, output); begin get end.", "number of parameters"},
+		{"program p(input, output); begin put end.", "number of parameters"},
+		{"program p(input, output); begin reset end.", "number of parameters"},
+		{"program p(input, output); begin rewrite end.", "number of parameters"},
+		{"program p; type q = ^integer; f = file of integer; var r: packed record a: q; b: f end; c: packed array [1..2] of q; procedure s(var x: q); begin end; procedure t(var x: f); begin end; begin s(r.a) end.", "component of a packed variable"},
+		{"program p; type q = ^integer; f = file of integer; var r: packed record a: q; b: f end; c: packed array [1..2] of q; procedure s(var x: q); begin end; procedure t(var x: f); begin end; begin t(r.b) end.", "component of a packed variable"},
+		{"program p; type q = ^integer; f = file of integer; var r: packed record a: q; b: f end; c: packed array [1..2] of q; procedure s(var x: q); begin end; procedure t(var x: f); begin end; begin s(c[1]) end.", "component of a packed variable"},
+		{"program p; type q = ^integer; f = file of integer; var r: packed record a: q; b: f end; c: packed array [1..2] of q; procedure s(var x: q); begin end; procedure t(var x: f); begin end; begin with r do s(a) end.", "component of a packed variable"},
+		{"program p; label 1; var r: record a: integer end; begin goto 1; with r do 1: a := 1 end.", "enters a structured statement"},
+		{"program p; label 1; var r: record a: integer end; begin with r do begin 1: a := 1 end; goto 1 end.", "enters a structured statement"},
+		{"program p; var s: set of -5..5; begin end.", "values outside 0..255"},
 		{"program p(output); type a = (red, red); begin end.", "declared twice"},
 		{"program p(output); type r = record case boolean of true: () end; begin end.", "cover"},
 		{"program p(output); const s = 'abc'; begin if s[1] = 'a' then end.", "index requires a variable"},
@@ -769,6 +785,34 @@ func has(errs []Error, sub string) bool {
 	return false
 }
 
+func TestIntegerTooLarge(t *testing.T) {
+	large := strconv.FormatUint(1<<(strconv.IntSize-1), 10) // maxint + 1
+	errs := Check(parseSource(t, "program p; var i: integer; begin i := "+large+" end."))
+	if len(errs) != 1 || errs[0].Code != ErrIntRange {
+		t.Errorf("got %v", errs)
+	}
+}
+
+func TestErrorOnce(t *testing.T) {
+	errs := Check(parseSource(t, "program p(output); begin write(x + y) end."))
+	if len(errs) != 2 {
+		t.Errorf("got %v", errs)
+	}
+}
+
+func TestArrayTooLarge(t *testing.T) {
+	for _, typ := range []string{
+		"array[integer] of char",
+		"record a: array[integer] of char end",
+		"array[1..100000, 1..100000, 1..100000, 1..100000] of char",
+	} {
+		errs := Check(parseSource(t, "program p; type t = "+typ+"; begin end."))
+		if len(errs) != 1 || errs[0].Code != ErrArraySize || errs[0].Line == 0 {
+			t.Errorf("%s: got %v", typ, errs)
+		}
+	}
+}
+
 func parseSource(t *testing.T, src string) *ast.Program {
 	t.Helper()
 	got, err := syntax.Parse("", []byte(src))
@@ -794,14 +838,6 @@ func TestSetLimit(t *testing.T) {
 	}
 	ok := "program p(output); type s = set of char; var x: s; begin x := [] end."
 	if errs := Check(parseSource(t, ok)); len(errs) > 0 {
-		t.Fatal(errs)
-	}
-}
-
-func TestCharSet(t *testing.T) {
-	src := "program p(output); const c = '\u0100'; begin end."
-	prog := parseSource(t, src)
-	if errs := Check(prog); !has(errs, "character outside the set") {
 		t.Fatal(errs)
 	}
 }

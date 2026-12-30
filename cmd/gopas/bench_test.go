@@ -1,9 +1,11 @@
 package main
 
 import (
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,11 +30,39 @@ const (
 func TestWhetstone(t *testing.T) {
 	bin := buildBench(t, "whetstone.pas")
 	got, seconds := runBench(t, bin, "")
-	if !strings.Contains(got, "9.9724988856150087E-01") || !strings.Contains(got, "-8.6630136653807888E-01") {
-		t.Fatalf("unexpected output:\n%s", got)
-	}
+	checkReal(t, got, "x =", 0, 9.9724988856150087e-01)
+	checkReal(t, got, "e1 =", 3, -8.6630136653807888e-01)
 	mwips := float64(whetstoneOuter*whetstoneInner) / (10 * seconds)
 	t.Logf("%.2fs  %.0f MWIPS", seconds, mwips)
+}
+
+var realNumber = regexp.MustCompile(`-?[0-9]\.[0-9]+E[+-][0-9]{3}`)
+
+// checkReal compares number n on the output line that starts with label.
+// The last digits depend on the processor: on arm64, for example, Go fuses
+// a multiplication and an addition into one operation that rounds once.
+func checkReal(t *testing.T, out, label string, n int, want float64) {
+	t.Helper()
+	const tolerance = 1e-10
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.HasPrefix(line, label) {
+			continue
+		}
+		// There is no space before a minus sign in a column of default width.
+		fields := realNumber.FindAllString(strings.TrimPrefix(line, label), -1)
+		if n >= len(fields) {
+			break
+		}
+		got, err := strconv.ParseFloat(fields[n], 64)
+		if err != nil {
+			t.Fatalf("%s value %d: %v", label, n, err)
+		}
+		if !(math.Abs(got-want) <= tolerance) {
+			t.Fatalf("%s value %d is %v, want %v", label, n, got, want)
+		}
+		return
+	}
+	t.Fatalf("no %s value %d in output:\n%s", label, n, out)
 }
 
 func TestDhrystone(t *testing.T) {
@@ -51,17 +81,11 @@ func buildBench(t testing.TB, name string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ver, err := goVersion()
+	dir, err := writeModule(src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module bench\n\ngo "+ver+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(src), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
 	cmd := exec.Command("go", "build", "-o", "bench", ".")
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {

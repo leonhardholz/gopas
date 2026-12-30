@@ -13,18 +13,21 @@ const (
 // named types with this underlying type; operations convert to Bits and back.
 type Bits [4]uint64
 
-// Incl returns s with n added. Ordinals outside 0..255 are ignored.
+// Incl returns s with n added. It panics when n is outside 0..255.
 func Incl(s Bits, n int) Bits {
 	if n < 0 || n > 255 {
-		return s
+		panic("set element out of 0..255")
 	}
 	s[uint(n)/64] |= 1 << (uint(n) % 64)
 	return s
 }
 
-// InclRange returns s with every ordinal from lo through hi added.
-// Ordinals outside 0..255 are ignored.
+// InclRange returns s with every ordinal from lo through hi added. It panics
+// when one is outside 0..255. When lo is greater than hi there is none.
 func InclRange(s Bits, lo, hi int) Bits {
+	if lo <= hi && (lo < 0 || hi > 255) {
+		panic("set element out of 0..255")
+	}
 	return fill(s, lo, hi)
 }
 
@@ -49,6 +52,31 @@ func In(n int, s Bits) bool {
 	}
 	return s[uint(n)/64]&(1<<(uint(n)%64)) != 0
 }
+
+// Div returns a / b, or stops when the result is too large.
+func Div(a, b int) int {
+	if a == MinInt && b == -1 {
+		panic("overflow")
+	}
+	return a / b
+}
+
+// DivZero is the division of n by a constant that is zero.
+func DivZero(n int) int { panic("division by zero") }
+
+// InRanges reports whether n is in one of the ranges, whose ends can lie
+// outside 0..255.
+func InRanges(n int, ranges ...[2]int) bool {
+	for _, r := range ranges {
+		if n >= r[0] && n <= r[1] {
+			return true
+		}
+	}
+	return false
+}
+
+// One is the range that has only n.
+func One(n int) [2]int { return [2]int{n, n} }
 
 // Union is the set sum.
 func Union(a, b Bits) Bits {
@@ -84,60 +112,72 @@ func Subset(a, b Bits) bool {
 	return true
 }
 
-// Idx converts a Pascal index to a zero-based offset.
-// When check is set, an index outside lo..hi panics.
-func Idx(i, lo, hi int, check bool) int {
-	if check && (i < lo || i > hi) {
+// Idx converts an index of a conformant array to a zero-based offset. The
+// array is only a pointer, so Go does not test the index itself.
+func Idx(i, lo, hi int) int {
+	i -= lo
+	// An index below lo is negative here, and so a very large uint.
+	if uint(i) > uint(hi-lo) {
 		panic("index out of range")
 	}
-	return i - lo
+	return i
 }
 
 // Pack copies len(dst) components from src, starting at the zero-based index start.
-// When check is set, a start that does not leave room for every component panics.
-// Otherwise a start past the end copies nothing, and a start that runs past the
-// end copies only the components that remain.
-func Pack[T any](dst, src []T, start int, check bool) {
-	if start < 0 || start > len(src) || start+len(dst) > len(src) {
-		if check {
-			panic("pack")
-		}
-		if start < 0 || start > len(src) {
-			return
-		}
+func Pack[T any](dst, src []T, start int) {
+	if start < 0 || start > len(src)-len(dst) {
+		panic("index out of range")
 	}
 	copy(dst, src[start:])
 }
 
 // Unpack copies src into dst, starting at the zero-based index start.
-// When check is set, a start that does not leave room for every component panics.
-func Unpack[T any](src, dst []T, start int, check bool) {
-	if start < 0 || start > len(dst) || start+len(src) > len(dst) {
-		if check {
-			panic("unpack")
-		}
-		if start < 0 || start > len(dst) {
-			return
-		}
+func Unpack[T any](src, dst []T, start int) {
+	if start < 0 || start > len(dst)-len(src) {
+		panic("index out of range")
 	}
 	copy(dst[start:], src)
 }
 
-// SetFit panics when s contains an ordinal outside lo..hi.
-func SetFit(s Bits, lo, hi int) {
+// Disposed returns the value of a pointer variable after dispose.
+func Disposed[T any](p *T) *T {
+	if p == nil {
+		panic("dispose: the pointer is nil or undefined")
+	}
+	return nil
+}
+
+// Width returns n, the width of a field or the number of digits in it.
+func Width(n int) int {
+	if n < 1 {
+		panic("the width in write is less than 1")
+	}
+	return n
+}
+
+// And is a and b. A call evaluates both, unlike && in Go.
+func And(a, b bool) bool { return a && b }
+
+// Or is a or b. A call evaluates both, unlike || in Go.
+func Or(a, b bool) bool { return a || b }
+
+// SetFit returns s, and panics when s contains an ordinal outside lo..hi.
+func SetFit(s Bits, lo, hi int) Bits {
 	allow := fill(Bits{}, lo, hi)
 	for i := range s {
 		if s[i]&^allow[i] != 0 {
 			panic("set element out of range")
 		}
 	}
+	return s
 }
 
-// InRange panics when n is outside lo..hi.
-func InRange(n, lo, hi int) {
-	if n < lo || n > hi {
+// InRange returns n, and panics when n is outside lo..hi.
+func InRange[T ~int | ~int64 | ~uint8](n T, lo, hi int) T {
+	if int(n) < lo || int(n) > hi {
 		panic("value out of range")
 	}
+	return n
 }
 
 // Step adds dir to n. When check is set, n must lie in lo..hi and the result
@@ -197,6 +237,10 @@ func Mod(a, b int) int {
 	return r
 }
 
+// Real returns x. The result is not a Go constant, so what is calculated with
+// it is rounded like the value of a variable.
+func Real(x float64) float64 { return x }
+
 // Quo returns a/b. Division by zero panics.
 func Quo(a, b float64) float64 {
 	if b == 0 {
@@ -216,6 +260,9 @@ func AbsInt(n int, check bool) int {
 	}
 	return n
 }
+
+// SqrInt returns n * n. When check is set, overflow panics.
+func SqrInt(n int, check bool) int { return Mul(n, n, check) }
 
 // StrLess reports whether a is lexicographically before b.
 // Both slices are Pascal strings of the same length.
@@ -239,6 +286,3 @@ func Chr(n int, check bool) byte {
 	}
 	return byte(n)
 }
-
-// Trunc returns the integer part of x, toward zero.
-func Trunc(x float64) int { return int(x) }

@@ -1,6 +1,10 @@
 package check
 
-import "gopas/internal/ast"
+import (
+	"math"
+
+	"github.com/leonhardholz/gopas/internal/ast"
+)
 
 type operand struct {
 	typ Type
@@ -11,7 +15,7 @@ type operand struct {
 }
 
 func (c *checker) expr(e ast.Expr) operand {
-	op := c.operand(e, false)
+	op := c.operand(e)
 	op.typ = factor(op.typ)
 	return op
 }
@@ -23,7 +27,7 @@ func factor(t Type) Type {
 	return t
 }
 
-func (c *checker) operand(e ast.Expr, target bool) (op operand) {
+func (c *checker) operand(e ast.Expr) (op operand) {
 	defer c.locate(e)()
 	defer func() {
 		if e != nil && c.raw != nil {
@@ -37,7 +41,7 @@ func (c *checker) operand(e ast.Expr, target bool) (op operand) {
 	case *ast.Nil:
 		return operand{typ: nilT}
 	case *ast.Name:
-		return c.name(e.Ident, target)
+		return c.name(e.Ident)
 	case *ast.Paren:
 		inner := c.expr(e.X)
 		return operand{typ: inner.typ, val: inner.val}
@@ -61,14 +65,20 @@ func (c *checker) operand(e ast.Expr, target bool) (op operand) {
 	case *ast.CallExpr:
 		o := c.lookup(e.Name)
 		c.noteCall(e, o)
-		t := c.call(e.Name, e.Args, false)
-		return operand{typ: t, obj: o}
+		op := operand{typ: c.call(e.Name, e.Args, false), obj: o}
+		if o != nil && o.predef == "ord" && len(e.Args) == 1 {
+			// It is a constant in Go, so its value has to be known.
+			if v := c.raw[e.Args[0]].val; v != nil && v.known && !v.real {
+				op.val = &value{typ: integerType, known: true, n: v.n}
+			}
+		}
+		return op
 	case *ast.SetLit:
 		return c.setLit(e)
 	case *ast.Indexed:
 		return c.indexed(e.Base, e.Indexes)
 	case *ast.Select:
-		base := c.operand(e.Base, true)
+		base := c.operand(e.Base)
 		rec, ok := base.typ.(*recordType)
 		if isInvalid(base.typ) {
 			return operand{typ: invalid}
@@ -88,7 +98,7 @@ func (c *checker) operand(e ast.Expr, target bool) (op operand) {
 		c.loose(e.Name)
 		return operand{typ: invalid}
 	case *ast.Deref:
-		base := c.operand(e.Base, true)
+		base := c.operand(e.Base)
 		if isInvalid(base.typ) {
 			return operand{typ: invalid}
 		}
@@ -133,12 +143,15 @@ func signed(op string, v *value) *value {
 		return &out
 	}
 	if op == "-" {
+		if v.n == math.MinInt64 {
+			return nil
+		}
 		out.n = -v.n
 	}
 	return &out
 }
 
-func (c *checker) name(ident string, target bool) operand {
+func (c *checker) name(ident string) operand {
 	o := c.lookup(ident)
 	if o == nil {
 		c.errorf(ErrNotDeclared, ident)
@@ -147,7 +160,7 @@ func (c *checker) name(ident string, target bool) operand {
 	if o.blocked {
 		return operand{typ: invalid, obj: o}
 	}
-	if o.kind == kindVar && (o.name == "input" || o.name == "output") {
+	if o.standard {
 		if o.name == "input" {
 			c.usedInput = true
 		} else {
@@ -160,9 +173,6 @@ func (c *checker) name(ident string, target bool) operand {
 	case kindVar:
 		return operand{typ: o.typ, vr: true, obj: o}
 	case kindFunc:
-		if target && c.inFunc(o) {
-			return operand{typ: o.typ, fn: true, obj: o}
-		}
 		if o.predef != "" && len(o.params) == 0 {
 			return operand{typ: c.predefFunc(o.predef, nil), obj: o}
 		}
@@ -177,6 +187,18 @@ func (c *checker) name(ident string, target bool) operand {
 	}
 }
 
+// target is the left side of an assignment. Only there the name of a function
+// denotes its result.
+func (c *checker) target(e ast.Expr) operand {
+	if n, ok := e.(*ast.Name); ok {
+		if o := c.lookup(n.Ident); o != nil && c.inFunc(o) {
+			c.raw[e] = operand{typ: o.typ, fn: true, obj: o}
+			return c.raw[e]
+		}
+	}
+	return c.operand(e)
+}
+
 func (c *checker) inFunc(o *obj) bool {
 	for _, f := range c.fns {
 		if f == o {
@@ -187,7 +209,7 @@ func (c *checker) inFunc(o *obj) bool {
 }
 
 func (c *checker) indexed(base ast.Expr, indexes []ast.Expr) operand {
-	b := c.operand(base, true)
+	b := c.operand(base)
 	t := b.typ
 	vr := b.vr
 	// An index denotes a component of an array variable. A string constant
@@ -219,6 +241,7 @@ func (c *checker) setLit(e *ast.SetLit) operand {
 	if len(e.Elems) == 0 {
 		return operand{typ: emptySet}
 	}
+	free := c.inSet == ast.Expr(e)
 	var base Type
 	for _, el := range e.Elems {
 		lo := c.expr(el.Low)
@@ -238,19 +261,53 @@ func (c *checker) setLit(e *ast.SetLit) operand {
 				c.errorf(ErrSetRange)
 			}
 		}
+		if lo, hi, ok := c.known(el); ok && !free && lo <= hi && (lo < 0 || hi > 255) {
+			c.errorf(ErrSetMemberRange)
+			return operand{typ: invalid}
+		}
 	}
 	return operand{typ: &setType{base: base, canon: true}}
 }
 
+// known is the range of a set member when its value is a constant.
+func (c *checker) known(el *ast.SetElem) (lo, hi int64, ok bool) {
+	return memberRange(el, func(e ast.Expr) *value { return c.raw[e].val })
+}
+
+func memberRange(el *ast.SetElem, val func(ast.Expr) *value) (lo, hi int64, ok bool) {
+	l := val(el.Low)
+	h := l
+	if el.High != nil {
+		h = val(el.High)
+	}
+	if !knownInt(l) || !knownInt(h) {
+		return 0, 0, false
+	}
+	return l.n, h.n, true
+}
+
+func unparen(e ast.Expr) ast.Expr {
+	for {
+		p, ok := e.(*ast.Paren)
+		if !ok {
+			return e
+		}
+		e = p.X
+	}
+}
+
 func (c *checker) binary(e *ast.Binary) operand {
 	l := c.expr(e.Left)
+	if e.Op == "in" {
+		c.inSet = unparen(e.Right)
+	}
 	r := c.expr(e.Right)
 	if isInvalid(l.typ) || isInvalid(r.typ) {
 		return operand{typ: invalid}
 	}
 	switch e.Op {
 	case "+", "-", "*":
-		if t, ok := c.arith(e.Op, l.typ, r.typ); ok {
+		if t, ok := arith(l.typ, r.typ); ok {
 			op := operand{typ: t}
 			if sameType(t, integerType) {
 				op.val = intOp(e.Op, l.val, r.val)
@@ -326,7 +383,7 @@ func numeric(t Type) bool {
 	return h == integerType || h == realType
 }
 
-func (c *checker) arith(op string, l, r Type) (Type, bool) {
+func arith(l, r Type) (Type, bool) {
 	li := sameType(host(l), integerType)
 	ri := sameType(host(r), integerType)
 	lr := host(l) == realType

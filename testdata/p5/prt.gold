@@ -17,7 +17,7 @@ compile	iso7185prt0010.pas	7	23	14	';' expected	6	expected '(', ';' or letter or
 compile	iso7185prt0011.pas	7	31	2	Identifier expected	6	expected letter
 compile	iso7185prt0012.pas	7	24	18	Error in declaration part	6	expected 'begin', 'const', 'function', 'label', 'procedure', 'type' or 'var'
 compile	iso7185prt0013.pas	9	6	15	Integer expected	6	expected digit
-compile	iso7185prt0014.pas	11	5	14	';' expected	6	expected '' or ';'
+compile	iso7185prt0014.pas	11	5	14	';' expected	6	expected ',' or ';'
 compile	iso7185prt0015.pas	9	9	15	Integer expected	6	expected digit
 compile	iso7185prt0016.pas	9	9	15	Integer expected	6	expected digit
 compile	iso7185prt0017.pas	9	7	15	Integer expected	6	expected digit
@@ -36,12 +36,12 @@ compile	iso7185prt0029.pas	10	11	16	'=' expected	6	expected '=' or letter or dig
 compile	iso7185prt0030.pas	10	10	6	Illegal symbol	6	expected '..' or ';'
 compile	iso7185prt0031.pas	11	5	18	Error in declaration part	0	
 compile	iso7185prt0032.pas	9	5	2	Identifier expected	6	expected letter
-compile	iso7185prt0033.pas	9	11	6	Illegal symbol	6	expected '', ':' or letter or digit
+compile	iso7185prt0033.pas	9	11	6	Illegal symbol	6	expected ',', ':' or letter or digit
 compile	iso7185prt0034.pas	9	5	2	Identifier expected	6	expected letter
 compile	iso7185prt0035.pas	9	10	2	Identifier expected	6	expected letter
-compile	iso7185prt0036.pas	9	15	6	Illegal symbol	6	expected '' or ':'
+compile	iso7185prt0036.pas	9	15	6	Illegal symbol	6	expected ',' or ':'
 compile	iso7185prt0037.pas	9	5	2	Identifier expected	6	expected letter
-compile	iso7185prt0038.pas	10	9	6	Illegal symbol	6	expected '', ':' or letter or digit
+compile	iso7185prt0038.pas	10	9	6	Illegal symbol	6	expected ',', ':' or letter or digit
 compile	iso7185prt0039.pas	10	8	6	Illegal symbol	6	expected '..' or ';'
 compile	iso7185prt0040.pas	11	4	18	Error in declaration part	0	
 compile	iso7185prt0041.pas	9	1	18	Error in declaration part	6	expected 'begin', 'const', 'function', 'label', 'procedure', 'type' or 'var'
@@ -83,7 +83,7 @@ compile	iso7185prt0118.pas	15	7	59	Error in variable	6	expected '(', '(.', '*', 
 compile	iso7185prt0119.pas	13	12	59	Error in variable	6	expected '(', '(.', '*', '+', '-', '.', '/', '<', '<=', '<>', '=', '>', '>=', '@', '[', '^', 'and', 'div', 'in', 'mod', 'of', 'or' or '↑'
 compile	iso7185prt0120.pas	15	7	50	Error in constant	6	expected ''', '+', '-', digit or letter
 compile	iso7185prt0121.pas	15	9	50	Error in constant	6	expected ''', '+', '-', digit or letter
-compile	iso7185prt0122.pas	15	9	6	Illegal symbol	6	expected '' or ':'
+compile	iso7185prt0122.pas	15	9	6	Illegal symbol	6	expected ',' or ':'
 compile	iso7185prt0123.pas	16	7	6	Illegal symbol	6	expected '*', '+', '-', '/', ';', '<', '<=', '<>', '=', '>', '>=', 'and', 'div', 'end', 'in', 'mod' or 'or'
 compile	iso7185prt0124.pas	18	4	6	Illegal symbol	6	expected ';' or 'end'
 compile	iso7185prt0125.pas	18	6	6	Illegal symbol	6	expected '*', '+', '-', '/', ';', '<', '<=', '<>', '=', '>', '>=', 'and', 'div', 'end', 'in', 'mod' or 'or'
@@ -117,15 +117,15 @@ compile	iso7185prt0152.pas	13	7	104	Identifier not declared	104	identifier 'ogto
 compile	iso7185prt0153.pas	15	9	15	Integer expected	6	expected digit
 compile	iso7185prt0154.pas	15	7	50	Error in constant	6	expected ''', '+', '-', digit or letter
 compile	iso7185prt0155.pas	15	10	2	Identifier expected	0	
-compile	iso7185prt0156.pas	15	9	6	Illegal symbol	6	expected '' or ':'
-compile	iso7185prt0157.pas	14	11	59	Error in variable	6	expected '(.', '', '.', '@', '[', '^', 'do' or '↑'
+compile	iso7185prt0156.pas	15	9	6	Illegal symbol	6	expected ',' or ':'
+compile	iso7185prt0157.pas	14	11	59	Error in variable	6	expected '(.', ',', '.', '@', '[', '^', 'do' or '↑'
 compile	iso7185prt0200.pas	9	15	19	Error in field-list	6	expected 'case', 'end' or letter
 compile	iso7185prt0201.pas	9	15	19	Error in field-list	6	expected 'case', 'end' or letter
 compile	iso7185prt0202.pas	9	17	2	Identifier expected	6	expected letter
-compile	iso7185prt0203.pas	9	23	6	Illegal symbol	6	expected '' or ':'
+compile	iso7185prt0203.pas	9	23	6	Illegal symbol	6	expected ',' or ':'
 compile	iso7185prt0204.pas	9	20	10	Error in type	0	
 compile	iso7185prt0205.pas	10	5	6	Illegal symbol	6	expected ';'
-compile	iso7185prt0206.pas	10	20	6	Illegal symbol	6	expected '' or ':'
+compile	iso7185prt0206.pas	10	20	6	Illegal symbol	6	expected ',' or ':'
 compile	iso7185prt0207.pas	10	20	2	Identifier expected	6	expected letter
 compile	iso7185prt0208.pas	10	24	2	Identifier expected	0	
 compile	iso7185prt0209.pas	10	21	2	Identifier expected	0	
@@ -134,14 +134,14 @@ compile	iso7185prt0211.pas	10	32	8	'of' expected	6	expected 'of'
 compile	iso7185prt0212.pas	11	18	50	Error in constant	6	expected ''', '+', '-', digit or letter
 compile	iso7185prt0213.pas	13	18	50	Error in constant	6	expected ''', '+', '-', digit or letter
 compile	iso7185prt0214.pas	13	22	50	Error in constant	6	expected ''', '+', '-', digit or letter
-compile	iso7185prt0215.pas	13	27	5	':' expected	6	expected '' or ':'
+compile	iso7185prt0215.pas	13	27	5	':' expected	6	expected ',' or ':'
 compile	iso7185prt0216.pas	13	28	9	'(' expected	6	expected '('
 compile	iso7185prt0217.pas	13	29	4	')' expected	6	expected ')', 'case' or letter
 compile	iso7185prt0218.pas	14	22	6	Illegal symbol	6	expected ';' or 'end'
 compile	iso7185prt0219.pas	15	18	13	'end' expected	6	expected 'end'
 compile	iso7185prt0220.pas	15	18	104	Identifier not declared	6	expected 'end'
-compile	iso7185prt0221.pas	9	17	6	Illegal symbol	6	expected '' or ':'
-compile	iso7185prt0222.pas	13	24	6	Illegal symbol	6	expected '' or ':'
+compile	iso7185prt0221.pas	9	17	6	Illegal symbol	6	expected ',' or ':'
+compile	iso7185prt0222.pas	13	24	6	Illegal symbol	6	expected ',' or ':'
 compile	iso7185prt0300.pas	9	1	18	Error in declaration part	6	expected 'begin', 'const', 'function', 'label', 'procedure', 'type' or 'var'
 compile	iso7185prt0301.pas	9	9	18	Error in declaration part	6	expected 'begin', 'const', 'function', 'label', 'procedure', 'type' or 'var'
 compile	iso7185prt0302.pas	9	11	2	Identifier expected	6	expected letter
@@ -153,11 +153,11 @@ compile	iso7185prt0400.pas	9	10	104	Identifier not declared	0
 compile	iso7185prt0401.pas	9	9	2	Identifier expected	6	expected letter
 compile	iso7185prt0402.pas	9	9	2	Identifier expected	6	expected letter
 compile	iso7185prt0403.pas	9	14	2	Identifier expected	6	expected letter
-compile	iso7185prt0404.pas	9	24	4	')' expected	6	expected ')', '' or letter or digit
+compile	iso7185prt0404.pas	9	24	4	')' expected	6	expected ')', ',' or letter or digit
 compile	iso7185prt0405.pas	9	9	10	Error in type	0	
 compile	iso7185prt0406.pas	9	10	6	Illegal symbol	6	expected '..'
 compile	iso7185prt0407.pas	9	11	50	Error in constant	6	expected ''', '+', '-', digit or letter
-compile	iso7185prt0408.pas	9	15	6	Illegal symbol	6	expected ')' or ''
+compile	iso7185prt0408.pas	9	15	6	Illegal symbol	6	expected ')' or ','
 compile	iso7185prt0500.pas	9	9	2	Identifier expected	6	expected letter
 compile	iso7185prt0501.pas	9	13	104	Identifier not declared	104	identifier 'picked' not declared
 compile	iso7185prt0502.pas	9	8	10	Error in type	6	expected ''', '(', '+', '-', '@', '^', 'array', 'file', 'packed', 'record', 'set', '↑', digit or letter
@@ -165,7 +165,7 @@ compile	iso7185prt0503.pas	9	14	11	'[' expected	6	expected '(.' or '['
 compile	iso7185prt0504.pas	9	15	1	Error in simple type	6	expected ''', '(', '+', '-', digit or letter
 compile	iso7185prt0505.pas	9	16	1	Error in simple type	0	
 compile	iso7185prt0506.pas	9	18	50	Error in constant	6	expected ''', '+', '-', digit or letter
-compile	iso7185prt0507.pas	9	22	12	']' expected	6	expected '', '.)' or ']'
+compile	iso7185prt0507.pas	9	22	12	']' expected	6	expected ',', '.)' or ']'
 compile	iso7185prt0508.pas	9	15	11	'[' expected	6	expected '(.' or '['
 compile	iso7185prt0509.pas	9	28	8	'of' expected	6	expected 'of'
 compile	iso7185prt0510.pas	9	23	8	'of' expected	6	expected 'of'
@@ -184,11 +184,11 @@ compile	iso7185prt0522.pas	9	31	6	Illegal symbol	6	expected '..', ';' or 'end'
 compile	iso7185prt0600.pas	9	13	7	Error in parameter list	6	expected 'function', 'procedure', 'var' or letter
 compile	iso7185prt0601.pas	9	13	7	Error in parameter list	6	expected 'function', 'procedure', 'var' or letter
 compile	iso7185prt0602.pas	9	15	2	Identifier expected	6	expected letter
-compile	iso7185prt0603.pas	9	15	7	Error in parameter list	6	expected '' or ':'
-compile	iso7185prt0604.pas	9	24	7	Error in parameter list	6	expected '' or ':'
+compile	iso7185prt0603.pas	9	15	7	Error in parameter list	6	expected ',' or ':'
+compile	iso7185prt0604.pas	9	24	7	Error in parameter list	6	expected ',' or ':'
 compile	iso7185prt0605.pas	9	18	2	Identifier expected	6	expected 'array', 'packed' or letter
 compile	iso7185prt0606.pas	11	17	2	Identifier expected	6	expected letter
-compile	iso7185prt0607.pas	11	17	7	Error in parameter list	6	expected '' or ':'
+compile	iso7185prt0607.pas	11	17	7	Error in parameter list	6	expected ',' or ':'
 compile	iso7185prt0608.pas	9	27	7	Error in parameter list	6	expected ')' or ';'
 compile	iso7185prt0700.pas	13	11	6	Illegal symbol	6	expected '*', '+', '-', '/', ';', '<', '<=', '<>', '=', '>', '>=', 'and', 'div', 'end', 'in', 'mod' or 'or'
 compile	iso7185prt0701.pas	13	9	58	Error in factor	6	expected ''', '(', '(.', '+', '-', '[', 'nil', 'not', digit or letter
@@ -210,19 +210,19 @@ compile	iso7185prt0716.pas	13	12	58	Error in factor	6	expected ''', '(', '(.', '
 compile	iso7185prt0717.pas	13	10	58	Error in factor	0	
 compile	iso7185prt0800.pas	20	9	58	Error in factor	6	expected ''', '(', '(.', '+', '-', '[', 'nil', 'not', digit or letter
 compile	iso7185prt0801.pas	20	9	126	Number of parameters does not agree with declaration	6	expected '(', '(.', '.', ':=', ';', '@', '[', '^', 'end' or '↑'
-compile	iso7185prt0802.pas	20	11	6	Illegal symbol	6	expected ')', '*', '+', '', '-', '/', '<', '<=', '<>', '=', '>', '>=', 'and', 'div', 'in', 'mod' or 'or'
+compile	iso7185prt0802.pas	20	11	6	Illegal symbol	6	expected ')', '*', '+', ',', '-', '/', '<', '<=', '<>', '=', '>', '>=', 'and', 'div', 'in', 'mod' or 'or'
 compile	iso7185prt0803.pas	20	9	58	Error in factor	6	expected ''', '(', '(.', '+', '-', '[', 'nil', 'not', digit or letter
 compile	iso7185prt0804.pas	20	12	58	Error in factor	6	expected ''', '(', '(.', '+', '-', '[', 'nil', 'not', digit or letter
-compile	iso7185prt0805.pas	22	3	4	')' expected	6	expected ')', '*', '+', '', '-', '/', '<', '<=', '<>', '=', '>', '>=', 'and', 'div', 'in', 'mod' or 'or'
+compile	iso7185prt0805.pas	22	3	4	')' expected	6	expected ')', '*', '+', ',', '-', '/', '<', '<=', '<>', '=', '>', '>=', 'and', 'div', 'in', 'mod' or 'or'
 compile	iso7185prt0900.pas	12	10	58	Error in factor	6	expected ''', '(', '(.', '+', '-', '[', 'nil', 'not', digit or letter
 compile	iso7185prt0901.pas	12	11	116	Error in type of standard procedure parameter	6	expected '(', '(.', '.', ':=', ';', '@', '[', '^', 'end' or '↑'
-compile	iso7185prt0902.pas	12	14	6	Illegal symbol	6	expected ')', '*', '+', '', '-', '/', ':', '<', '<=', '<>', '=', '>', '>=', 'and', 'div', 'in', 'mod' or 'or'
+compile	iso7185prt0902.pas	12	14	6	Illegal symbol	6	expected ')', '*', '+', ',', '-', '/', ':', '<', '<=', '<>', '=', '>', '>=', 'and', 'div', 'in', 'mod' or 'or'
 compile	iso7185prt0903.pas	12	10	58	Error in factor	6	expected ''', '(', '(.', '+', '-', '[', 'nil', 'not', digit or letter
 compile	iso7185prt0904.pas	12	14	58	Error in factor	6	expected ''', '(', '(.', '+', '-', '[', 'nil', 'not', digit or letter
 compile	iso7185prt0905.pas	12	14	58	Error in factor	6	expected ''', '(', '(.', '+', '-', '[', 'nil', 'not', digit or letter
 compile	iso7185prt0906.pas	12	17	58	Error in factor	6	expected ''', '(', '(.', '+', '-', '[', 'nil', 'not', digit or letter
 compile	iso7185prt0907.pas	12	15	58	Error in factor	6	expected ''', '(', '(.', '+', '-', '[', 'nil', 'not', digit or letter
-compile	iso7185prt0908.pas	14	3	4	')' expected	6	expected ')', '*', '+', '', '-', '/', ':', '<', '<=', '<>', '=', '>', '>=', 'and', 'div', 'in', 'mod' or 'or'
+compile	iso7185prt0908.pas	14	3	4	')' expected	6	expected ')', '*', '+', ',', '-', '/', ':', '<', '<=', '<>', '=', '>', '>=', 'and', 'div', 'in', 'mod' or 'or'
 compile	iso7185prt1000.pas	13	10	59	Error in variable	6	expected '(', '(.', '*', '+', '-', '.', '/', ';', '<', '<=', '<>', '=', '>', '>=', '@', '[', '^', 'and', 'div', 'end', 'in', 'mod', 'or', '↑' or letter or digit
 compile	iso7185prt1001.pas	13	11	58	Error in factor	6	expected ''', '(', '(.', '+', '-', '[', 'nil', 'not', digit or letter
 compile	iso7185prt1002.pas	13	11	104	Identifier not declared	104	identifier 'nat' not declared
@@ -230,7 +230,7 @@ compile	iso7185prt1003.pas	15	3	58	Error in factor	0
 compile	iso7185prt1004.pas	13	16	6	Illegal symbol	6	expected digit
 compile	iso7185prt1006.pas	13	16	58	Error in factor	0	
 compile	iso7185prt1007.pas	13	18	58	Error in factor	6	expected ''', '(', '(.', '+', '-', '[', 'nil', 'not', digit or letter
-compile	iso7185prt1008.pas	13	18	6	Illegal symbol	6	expected '*', '+', '', '-', '.)', '..', '/', '<', '<=', '<>', '=', '>', '>=', ']', 'and', 'div', 'in', 'mod' or 'or'
+compile	iso7185prt1008.pas	13	18	6	Illegal symbol	6	expected '*', '+', ',', '-', '.)', '..', '/', '<', '<=', '<>', '=', '>', '>=', ']', 'and', 'div', 'in', 'mod' or 'or'
 compile	iso7185prt1009.pas	13	16	58	Error in factor	6	expected ''', '(', '(.', '+', '-', '.)', '[', ']', 'nil', 'not', digit or letter
 compile	iso7185prt1010.pas	13	18	58	Error in factor	6	expected ''', '(', '(.', '+', '-', '[', 'nil', 'not', digit or letter
 compile	iso7185prt1100.pas	13	9	58	Error in factor	6	expected ''', '(', '(.', '+', '-', '[', 'nil', 'not', digit or letter
@@ -255,8 +255,8 @@ compile	iso7185prt1401.pas	14	11	59	Error in variable	6	expected '(', '(.', '*',
 compile	iso7185prt1402.pas	14	12	58	Error in factor	6	expected ''', '(', '(.', '+', '-', '[', 'nil', 'not', digit or letter
 compile	iso7185prt1403.pas	14	12	58	Error in factor	6	expected ''', '(', '(.', '+', '-', '[', 'nil', 'not', digit or letter
 compile	iso7185prt1404.pas	14	14	58	Error in factor	6	expected ''', '(', '(.', '+', '-', '[', 'nil', 'not', digit or letter
-compile	iso7185prt1405.pas	14	13	6	Illegal symbol	6	expected '*', '+', '', '-', '.)', '/', '<', '<=', '<>', '=', '>', '>=', ']', 'and', 'div', 'in', 'mod' or 'or'
-compile	iso7185prt1406.pas	16	3	12	']' expected	6	expected '*', '+', '', '-', '.)', '/', '<', '<=', '<>', '=', '>', '>=', ']', 'and', 'div', 'in', 'mod' or 'or'
+compile	iso7185prt1405.pas	14	13	6	Illegal symbol	6	expected '*', '+', ',', '-', '.)', '/', '<', '<=', '<>', '=', '>', '>=', ']', 'and', 'div', 'in', 'mod' or 'or'
+compile	iso7185prt1406.pas	16	3	12	']' expected	6	expected '*', '+', ',', '-', '.)', '/', '<', '<=', '<>', '=', '>', '>=', ']', 'and', 'div', 'in', 'mod' or 'or'
 compile	iso7185prt1407.pas	16	3	2	Identifier expected	0	
 compile	iso7185prt1500.pas	13	9	58	Error in factor	6	expected ''', '(', '(.', '+', '-', '[', 'nil', 'not', digit or letter
 compile	iso7185prt1501.pas	13	10	201	Error in real constant: digit expected	0	
@@ -356,7 +356,7 @@ compile	iso7185prt1821.pas	12	5	101	Identifier declared twice	101	identifier 'i'
 compile	iso7185prt1822.pas	12	9	101	Identifier declared twice	101	identifier 'myvar' declared twice
 compile	iso7185prt1823.pas	23	7	199	Var parameter must be same type	199	variable parameter type mismatch	23	4
 compile	iso7185prt1824.pas	17	3	129	Type conflict of operands	145	type conflict	15	4
-compile	iso7185prt1825.pas	20	10	147	Label type incompatible with selecting expression	147	case label type incompatible	16	4
+compile	iso7185prt1825.pas	20	10	147	Label type incompatible with selecting expression	147	case label type incompatible	20	7
 compile	iso7185prt1826.pas	11	31	190	File component may not contain other files	190	file component contains a file	11	8
 compile	iso7185prt1827.pas	18	17	190	File component may not contain other files	190	file component contains a file	18	8
 runtime	iso7185prt1828.pas	20	0	0	Value out of range	0	
@@ -423,7 +423,7 @@ compile	iso7185prt1905.pas	21	11	144	Illegal type of expression	135	condition mu
 compile	iso7185prt1906.pas	19	13	144	Illegal type of expression	135	condition must be boolean	19	4
 compile	iso7185prt1907a.pas	11	24	109	Type must not be real	107	subrange bounds are not the same ordinal type	11	19
 compile	iso7185prt1907b.pas	11	28	107	Incompatible subrange types	107	subrange bounds are not the same ordinal type	11	19
-compile	iso7185prt1908.pas	18	10	147	Label type incompatible with selecting expression	147	case label type incompatible	16	4
+compile	iso7185prt1908.pas	18	10	147	Label type incompatible with selecting expression	147	case label type incompatible	18	7
 complete	iso7185prt1909.pas	19	0	0	Value out of range	0	
 compile	iso7185prt1911.pas	12	7	2	Identifier expected	0	
 compile	iso7185prt1912.pas	12	9	6	Illegal symbol	6	expected '.', '..', 'E' or digit

@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"gopas/internal/ast"
+	"github.com/leonhardholz/gopas/internal/ast"
 )
 
 func decodeString(raw []byte) string {
@@ -14,62 +14,32 @@ func decodeString(raw []byte) string {
 	return strings.ReplaceAll(s, "''", "'")
 }
 
-func idents(v any) []string {
+// optional returns v, or the zero value if that part of the rule is missing.
+func optional[T any](v any) T {
 	if v == nil {
-		return nil
+		var none T
+		return none
 	}
-	return v.([]string)
+	return v.(T)
 }
 
-func names(first, rest any) []string {
-	out := []string{first.(string)}
-	items, _ := rest.([]any)
-	for _, item := range items {
-		seq := item.([]any)
-		out = append(out, seq[len(seq)-1].(string))
-	}
-	return out
-}
-
-func decls(v any) []*ast.Decl {
+// each returns the results of a repeated rule.
+func each[T any](v any) []T {
 	items := v.([]any)
-	out := make([]*ast.Decl, len(items))
+	out := make([]T, len(items))
 	for i, item := range items {
-		out[i] = item.(*ast.Decl)
+		out[i] = item.(T)
 	}
 	return out
 }
 
-func exprs(first, rest any) []ast.Expr {
-	out := []ast.Expr{first.(ast.Expr)}
-	items, _ := rest.([]any)
-	for _, item := range items {
-		seq := item.([]any)
-		out = append(out, seq[len(seq)-1].(ast.Expr))
-	}
-	return out
-}
-
-func asStmt(v any) ast.Stmt {
-	if v == nil {
-		return nil
-	}
-	return v.(ast.Stmt)
-}
-
-func elseStmt(v any) ast.Stmt {
-	if v == nil {
-		return nil
-	}
-	seq := v.([]any)
-	return asStmt(seq[len(seq)-1])
-}
-
-func arms(first, rest any) []*ast.Arm {
-	var out []*ast.Arm
+// listOf returns the elements of a list with separators. In rest, an element
+// is the last part of its sequence. An empty statement is nil and left out.
+func listOf[T any](first, rest any) []T {
+	var out []T
 	add := func(v any) {
 		if v != nil {
-			out = append(out, v.(*ast.Arm))
+			out = append(out, v.(T))
 		}
 	}
 	add(first)
@@ -81,41 +51,17 @@ func arms(first, rest any) []*ast.Arm {
 	return out
 }
 
-type block struct {
-	labels   []string
-	labelAt  []*ast.Name
-	consts   []*ast.ConstDef
-	types    []*ast.TypeDef
-	vars     []*ast.Decl
-	routines []ast.Routine
-	body     []ast.Stmt
-	open     ast.Stmt
-}
-
-func asTypes(v any) []*ast.TypeDef {
+func elseStmt(v any) ast.Stmt {
 	if v == nil {
 		return nil
 	}
-	return v.([]*ast.TypeDef)
+	seq := v.([]any)
+	return optional[ast.Stmt](seq[len(seq)-1])
 }
 
-func typeDefs(v any) []*ast.TypeDef {
-	items := v.([]any)
-	out := make([]*ast.TypeDef, len(items))
-	for i, item := range items {
-		out[i] = item.(*ast.TypeDef)
-	}
-	return out
-}
-
-func typeList(first, rest any) []ast.Type {
-	out := []ast.Type{first.(ast.Type)}
-	items, _ := rest.([]any)
-	for _, item := range items {
-		seq := item.([]any)
-		out = append(out, seq[len(seq)-1].(ast.Type))
-	}
-	return out
+type block struct {
+	ast.Block
+	open ast.Stmt
 }
 
 func pin(line, col int, n any) any {
@@ -158,76 +104,12 @@ func foldBinary(first ast.Expr, rest any, unary string) ast.Expr {
 	return expr
 }
 
-func setElems(first, rest any) []*ast.SetElem {
-	out := []*ast.SetElem{first.(*ast.SetElem)}
-	items, _ := rest.([]any)
-	for _, item := range items {
-		seq := item.([]any)
-		out = append(out, seq[len(seq)-1].(*ast.SetElem))
-	}
-	return out
-}
-
-func fieldSecs(first, rest any) []*ast.Field {
-	out := []*ast.Field{first.(*ast.Field)}
-	items, _ := rest.([]any)
-	for _, item := range items {
-		seq := item.([]any)
-		out = append(out, seq[len(seq)-1].(*ast.Field))
-	}
-	return out
-}
-
-func variantArms(first, rest any) []*ast.VariantArm {
-	out := []*ast.VariantArm{first.(*ast.VariantArm)}
-	items, _ := rest.([]any)
-	for _, item := range items {
-		seq := item.([]any)
-		out = append(out, seq[len(seq)-1].(*ast.VariantArm))
-	}
-	return out
-}
-
 func signed(sign, value any) ast.Expr {
 	expr := value.(ast.Expr)
 	if sign == nil {
 		return expr
 	}
 	return place(&ast.Unary{Op: sign.(string), X: expr}, expr).(ast.Expr)
-}
-
-func asDecls(v any) []*ast.Decl {
-	if v == nil {
-		return nil
-	}
-	return v.([]*ast.Decl)
-}
-
-func paramSections(first, rest any) []ast.Formal {
-	out := []ast.Formal{first.(ast.Formal)}
-	items, _ := rest.([]any)
-	for _, item := range items {
-		seq := item.([]any)
-		out = append(out, seq[len(seq)-1].(ast.Formal))
-	}
-	return out
-}
-
-func paramsOf(v any) []ast.Formal {
-	if v == nil {
-		return nil
-	}
-	return v.([]ast.Formal)
-}
-
-func confIndexes(first, rest any) []ast.ConfIndex {
-	out := []ast.ConfIndex{first.(ast.ConfIndex)}
-	items, _ := rest.([]any)
-	for _, item := range items {
-		seq := item.([]any)
-		out = append(out, seq[len(seq)-1].(ast.ConfIndex))
-	}
-	return out
 }
 
 func canonLabel(raw string) (string, error) {
@@ -238,13 +120,6 @@ func canonLabel(raw string) (string, error) {
 	return strconv.Itoa(n), nil
 }
 
-func asLabelNodes(v any) []*ast.Name {
-	if v == nil {
-		return nil
-	}
-	return v.([]*ast.Name)
-}
-
 func labelTexts(ns []*ast.Name) []string {
 	if len(ns) == 0 {
 		return nil
@@ -252,32 +127,6 @@ func labelTexts(ns []*ast.Name) []string {
 	out := make([]string, len(ns))
 	for i, n := range ns {
 		out[i] = n.Ident
-	}
-	return out
-}
-
-func nodeNames(first, rest any) []*ast.Name {
-	out := []*ast.Name{first.(*ast.Name)}
-	items, _ := rest.([]any)
-	for _, item := range items {
-		seq := item.([]any)
-		out = append(out, seq[len(seq)-1].(*ast.Name))
-	}
-	return out
-}
-
-func asConsts(v any) []*ast.ConstDef {
-	if v == nil {
-		return nil
-	}
-	return v.([]*ast.ConstDef)
-}
-
-func constDefs(v any) []*ast.ConstDef {
-	items := v.([]any)
-	out := make([]*ast.ConstDef, len(items))
-	for i, item := range items {
-		out[i] = item.(*ast.ConstDef)
 	}
 	return out
 }
@@ -307,47 +156,24 @@ func writeSpec(spec any) (width, frac ast.Expr) {
 	return width, frac
 }
 
-func writeArgs(first, rest any) []ast.WriteArg {
-	out := []ast.WriteArg{first.(ast.WriteArg)}
-	items, _ := rest.([]any)
-	for _, item := range items {
-		seq := item.([]any)
-		out = append(out, seq[len(seq)-1].(ast.WriteArg))
-	}
-	return out
+// forward completes r, a forward declaration of the routine name.
+func forward(c *current, name any, r *ast.Routine) *ast.Routine {
+	nm := name.(*ast.Name)
+	r.Name, r.Forward = nm.Ident, true
+	pin(c.pos.line, c.pos.col, r)
+	ast.SetNamePos(r, ast.At(nm).Line, ast.At(nm).Col)
+	return r
 }
 
-func routinesOf(v any) []ast.Routine {
+func routinesOf(v any) []*ast.Routine {
 	items, _ := v.([]any)
 	if len(items) == 0 {
 		return nil
 	}
-	out := make([]ast.Routine, len(items))
+	out := make([]*ast.Routine, len(items))
 	for i, item := range items {
 		seq := item.([]any)
-		out[i] = seq[0].(ast.Routine)
-	}
-	return out
-}
-
-func argsOf(v any) []ast.Expr {
-	if v == nil {
-		return nil
-	}
-	return v.([]ast.Expr)
-}
-
-func commands(first, rest any) []ast.Stmt {
-	var out []ast.Stmt
-	if first != nil {
-		out = append(out, first.(ast.Stmt))
-	}
-	items, _ := rest.([]any)
-	for _, item := range items {
-		seq := item.([]any)
-		if last := seq[len(seq)-1]; last != nil {
-			out = append(out, last.(ast.Stmt))
-		}
+		out[i] = seq[0].(*ast.Routine)
 	}
 	return out
 }
@@ -361,24 +187,18 @@ func commands(first, rest any) []ast.Stmt {
 Program <- _ "program"i ![A-Za-z0-9] _ name:Ident params:ProgramParams? _ ";" _
 	b:Block _ "." _ !. {
 	blk := b.(*block)
-	files := asLabelNodes(params)
+	files := optional[[]*ast.Name](params)
 	return pin(c.pos.line, c.pos.col, &ast.Program{
 		Name:       name.(string),
 		Files:      labelTexts(files),
 		FileAt:     files,
-		Labels:     blk.labels,
-		LabelAt:    blk.labelAt,
-		Consts:     blk.consts,
-		Types:      blk.types,
-		Vars:       blk.vars,
-		Routines:   blk.routines,
-		Body:       blk.body,
+		Block:      blk.Block,
 		MissingEnd: blk.open,
 	}), nil
 }
 
 ProgramParams <- _ "(" _ first:PosIdent rest:(_ "," _ PosIdent)* _ ")" {
-	return nodeNames(first, rest), nil
+	return listOf[*ast.Name](first, rest), nil
 }
 
 PosIdent <- id:Ident {
@@ -386,38 +206,36 @@ PosIdent <- id:Ident {
 }
 
 Block <- labels:LabelPart? _ consts:ConstPart? _ types:TypePart? _ vars:VarPart? _ routines:RoutinePart comp:Compound {
-	at := asLabelNodes(labels)
+	at := optional[[]*ast.Name](labels)
 	node := comp.(*ast.Compound)
 	var open ast.Stmt
 	if node.Open {
 		open = node
 	}
-	return &block{
-		labels:   labelTexts(at),
-		labelAt:  at,
-		consts:   asConsts(consts),
-		types:    asTypes(types),
-		vars:     asDecls(vars),
-		routines: routines.([]ast.Routine),
-		body:     node.Body,
-		open:     open,
-	}, nil
+	return &block{Block: ast.Block{
+		Labels:   labelTexts(at),
+		LabelAt:  at,
+		Consts:   optional[[]*ast.ConstDef](consts),
+		Types:    optional[[]*ast.TypeDef](types),
+		Vars:     optional[[]*ast.Decl](vars),
+		Routines: routines.([]*ast.Routine),
+		Body:     node.Body,
+	}, open: open}, nil
 }
 
 LabelPart <- "label"i ![A-Za-z0-9] _ first:Label rest:(_ "," _ Label)* _ ";" {
-	return nodeNames(first, rest), nil
+	return listOf[*ast.Name](first, rest), nil
 }
 
 Label <- [0-9]+ {
+	joinedWord()
+	// The parser goes on after an error, so it needs a value.
 	text, err := canonLabel(string(c.text))
-	if err != nil {
-		return nil, err
-	}
-	return pin(c.pos.line, c.pos.col, &ast.Name{Ident: text}), nil
+	return pin(c.pos.line, c.pos.col, &ast.Name{Ident: text}), err
 }
 
 ConstPart <- "const"i ![A-Za-z0-9] _ list:ConstDef+ {
-	return constDefs(list), nil
+	return each[*ast.ConstDef](list), nil
 }
 
 ConstDef <- name:Ident _ "=" _ value:Const _ ";" _ {
@@ -425,7 +243,7 @@ ConstDef <- name:Ident _ "=" _ value:Const _ ";" _ {
 }
 
 TypePart <- "type"i ![A-Za-z0-9] _ list:TypeDef+ {
-	return typeDefs(list), nil
+	return each[*ast.TypeDef](list), nil
 }
 
 TypeDef <- name:Ident _ "=" _ typ:Type _ ";" _ {
@@ -451,7 +269,7 @@ PointerType <- Ptr _ id:Ident {
 Ptr <- "^" / "↑" / "@"
 
 Array <- packed:("packed"i ![A-Za-z0-9] _)? "array"i ![A-Za-z0-9] _ LBrack _ first:SimpleType rest:(_ "," _ SimpleType)* _ RBrack _ "of"i ![A-Za-z0-9] _ elem:Type {
-	return pin(c.pos.line, c.pos.col, &ast.Array{Packed: packed != nil, Index: typeList(first, rest), Elem: elem.(ast.Type)}), nil
+	return pin(c.pos.line, c.pos.col, &ast.Array{Packed: packed != nil, Index: listOf[ast.Type](first, rest), Elem: elem.(ast.Type)}), nil
 }
 
 RecordType <- packed:("packed"i ![A-Za-z0-9] _)? "record"i ![A-Za-z0-9] _ fields:FieldList _ "end"i ![A-Za-z0-9] {
@@ -476,20 +294,23 @@ FieldList <- vari:VariantPart _ ";"? {
 }
 
 FieldSecs <- first:FieldSection rest:(_ ";" _ FieldSection)* {
-	return fieldSecs(first, rest), nil
+	return listOf[*ast.Field](first, rest), nil
 }
 
 FieldSection <- first:Ident rest:(_ "," _ Ident)* _ ":" _ typ:Type {
-	return pin(c.pos.line, c.pos.col, &ast.Field{Names: names(first, rest), Type: typ.(ast.Type)}), nil
+	return pin(c.pos.line, c.pos.col, &ast.Field{Names: listOf[string](first, rest), Type: typ.(ast.Type)}), nil
 }
 
-VariantPart <- "case"i ![A-Za-z0-9] _ tag:(Ident _ ":" _)? typ:Ident _ "of"i ![A-Za-z0-9] _ first:VariantArm rest:(_ ";" _ &{ return variantLabel(), nil } VariantArm)* {
+VariantPart <- "case"i ![A-Za-z0-9] _ tag:(Ident _ ":" _)? typ:PosIdent _ "of"i ![A-Za-z0-9] _ first:VariantArm rest:(_ ";" _ &{ return variantLabel(), nil } VariantArm)* {
 	name := ""
 	if tag != nil {
 		seq := tag.([]any)
 		name = seq[0].(string)
 	}
-	return pin(c.pos.line, c.pos.col, &ast.Variant{Tag: name, Type: typ.(string), Arms: variantArms(first, rest)}), nil
+	v := &ast.Variant{Tag: name, Type: typ.(*ast.Name).Ident, Arms: listOf[*ast.VariantArm](first, rest)}
+	at := ast.At(typ)
+	ast.SetNamePos(v, at.Line, at.Col)
+	return pin(c.pos.line, c.pos.col, v), nil
 }
 
 VariantArm <- first:Const rest:(_ "," _ Const)* _ ":" !"=" _ "(" _ fields:FieldList _ ")" {
@@ -497,11 +318,11 @@ VariantArm <- first:Const rest:(_ "," _ Const)* _ ":" !"=" _ "(" _ fields:FieldL
 	if fields != nil {
 		fl = fields.(*ast.FieldList)
 	}
-	return pin(c.pos.line, c.pos.col, &ast.VariantArm{Labels: exprs(first, rest), Fields: fl}), nil
+	return pin(c.pos.line, c.pos.col, &ast.VariantArm{Labels: listOf[ast.Expr](first, rest), Fields: fl}), nil
 }
 
 Enum <- "(" _ first:Ident rest:(_ "," _ Ident)* _ ")" {
-	return pin(c.pos.line, c.pos.col, &ast.Enum{Names: names(first, rest)}), nil
+	return pin(c.pos.line, c.pos.col, &ast.Enum{Names: listOf[string](first, rest)}), nil
 }
 
 Subrange <- low:Const _ ".." _ high:Const {
@@ -531,58 +352,17 @@ RoutinePart <- list:(Routine _ ";" _)* {
 Routine <- Func / Proc
 
 Func <- "function"i ![A-Za-z0-9] _ name:PosIdent formals:Formal? _ ":" _ result:Ident _ ";" _ ForwardDir {
-	nm := name.(*ast.Name)
-	fn := &ast.Func{Name: nm.Ident, Params: paramsOf(formals), Result: result.(string), Forward: true}
-	ast.SetPos(fn, c.pos.line, c.pos.col)
-	ast.SetNamePos(fn, ast.At(nm).Line, ast.At(nm).Col)
-	return fn, nil
+	return forward(c, name, &ast.Routine{Func: true, Params: optional[[]ast.Formal](formals), Result: result.(string)}), nil
 } / "function"i ![A-Za-z0-9] _ name:Ident formals:Formal? _ ":" _ result:Ident _ ";" _ b:Block {
-	blk := b.(*block)
-	return pin(c.pos.line, c.pos.col, &ast.Func{
-		Name:     name.(string),
-		Params:   paramsOf(formals),
-		Result:   result.(string),
-		Labels:   blk.labels,
-		LabelAt:  blk.labelAt,
-		Consts:   blk.consts,
-		Types:    blk.types,
-		Vars:     blk.vars,
-		Routines: blk.routines,
-		Body:     blk.body,
-	}), nil
+	return pin(c.pos.line, c.pos.col, &ast.Routine{Name: name.(string), Func: true, Params: optional[[]ast.Formal](formals), Result: result.(string), Block: b.(*block).Block}), nil
 } / "function"i ![A-Za-z0-9] _ name:Ident _ ";" _ b:Block {
-	blk := b.(*block)
-	return pin(c.pos.line, c.pos.col, &ast.Func{
-		Name:     name.(string),
-		Labels:   blk.labels,
-		LabelAt:  blk.labelAt,
-		Consts:   blk.consts,
-		Types:    blk.types,
-		Vars:     blk.vars,
-		Routines: blk.routines,
-		Body:     blk.body,
-	}), nil
+	return pin(c.pos.line, c.pos.col, &ast.Routine{Name: name.(string), Func: true, Block: b.(*block).Block}), nil
 }
 
 Proc <- "procedure"i ![A-Za-z0-9] _ name:PosIdent formals:Formal? _ ";" _ ForwardDir {
-	nm := name.(*ast.Name)
-	proc := &ast.Proc{Name: nm.Ident, Params: paramsOf(formals), Forward: true}
-	ast.SetPos(proc, c.pos.line, c.pos.col)
-	ast.SetNamePos(proc, ast.At(nm).Line, ast.At(nm).Col)
-	return proc, nil
+	return forward(c, name, &ast.Routine{Params: optional[[]ast.Formal](formals)}), nil
 } / "procedure"i ![A-Za-z0-9] _ name:Ident formals:Formal? _ ";" _ b:Block {
-	blk := b.(*block)
-	return pin(c.pos.line, c.pos.col, &ast.Proc{
-		Name:     name.(string),
-		Params:   paramsOf(formals),
-		Labels:   blk.labels,
-		LabelAt:  blk.labelAt,
-		Consts:   blk.consts,
-		Types:    blk.types,
-		Vars:     blk.vars,
-		Routines: blk.routines,
-		Body:     blk.body,
-	}), nil
+	return pin(c.pos.line, c.pos.col, &ast.Routine{Name: name.(string), Params: optional[[]ast.Formal](formals), Block: b.(*block).Block}), nil
 }
 
 ForwardDir <- "forward"i ![A-Za-z0-9] {
@@ -590,35 +370,35 @@ ForwardDir <- "forward"i ![A-Za-z0-9] {
 }
 
 Formal <- _ "(" _ first:Section rest:(_ ";" _ Section)* _ ")" {
-	return paramSections(first, rest), nil
+	return listOf[ast.Formal](first, rest), nil
 }
 
 Section <- ProcParam / FuncParam / ConfParam / Param
 
 ProcParam <- "procedure"i ![A-Za-z0-9] _ name:Ident formals:Formal? {
-	return pin(c.pos.line, c.pos.col, &ast.ProcParam{Name: name.(string), Params: paramsOf(formals)}), nil
+	return pin(c.pos.line, c.pos.col, &ast.ProcParam{Name: name.(string), Params: optional[[]ast.Formal](formals)}), nil
 }
 
 FuncParam <- "function"i ![A-Za-z0-9] _ name:Ident formals:Formal? _ ":" _ result:Ident {
-	return pin(c.pos.line, c.pos.col, &ast.FuncParam{Name: name.(string), Params: paramsOf(formals), Result: result.(string)}), nil
+	return pin(c.pos.line, c.pos.col, &ast.FuncParam{Name: name.(string), Params: optional[[]ast.Formal](formals), Result: result.(string)}), nil
 }
 
 Param <- byRef:("var"i ![A-Za-z0-9] _)? first:Ident rest:(_ "," _ Ident)* _ ":" _ typ:Ident {
-	return pin(c.pos.line, c.pos.col, &ast.Param{Names: names(first, rest), ByRef: byRef != nil, Type: typ.(string)}), nil
+	return pin(c.pos.line, c.pos.col, &ast.Param{Names: listOf[string](first, rest), ByRef: byRef != nil, Type: typ.(string)}), nil
 }
 
 ConfParam <- byRef:("var"i ![A-Za-z0-9] _)? first:Ident rest:(_ "," _ Ident)* _ ":" _ schema:ConfSchema {
-	return pin(c.pos.line, c.pos.col, &ast.ConfParam{Names: names(first, rest), ByRef: byRef != nil, Schema: schema.(*ast.ConfSchema)}), nil
+	return pin(c.pos.line, c.pos.col, &ast.ConfParam{Names: listOf[string](first, rest), ByRef: byRef != nil, Schema: schema.(*ast.ConfSchema)}), nil
 }
 
 ConfSchema <- PackedSchema / OpenSchema
 
-PackedSchema <- "packed"i ![A-Za-z0-9] _ "array"i ![A-Za-z0-9] _ "[" _ idx:ConfIndex _ "]" _ "of"i ![A-Za-z0-9] _ elem:Ident {
+PackedSchema <- "packed"i ![A-Za-z0-9] _ "array"i ![A-Za-z0-9] _ LBrack _ idx:ConfIndex _ RBrack _ "of"i ![A-Za-z0-9] _ elem:Ident {
 	return pin(c.pos.line, c.pos.col, &ast.ConfSchema{Packed: true, Indexes: []ast.ConfIndex{idx.(ast.ConfIndex)}, Elem: elem.(string)}), nil
 }
 
-OpenSchema <- "array"i ![A-Za-z0-9] _ "[" _ first:ConfIndex rest:(_ ";" _ ConfIndex)* _ "]" _ "of"i ![A-Za-z0-9] _ comp:ConfComponent {
-	s := &ast.ConfSchema{Indexes: confIndexes(first, rest)}
+OpenSchema <- "array"i ![A-Za-z0-9] _ LBrack _ first:ConfIndex rest:(_ ";" _ ConfIndex)* _ RBrack _ "of"i ![A-Za-z0-9] _ comp:ConfComponent {
+	s := &ast.ConfSchema{Indexes: listOf[ast.ConfIndex](first, rest)}
 	switch comp := comp.(type) {
 	case *ast.ConfSchema:
 		s.Nested = comp
@@ -635,17 +415,23 @@ ConfIndex <- low:Ident _ ".." _ high:Ident _ ":" _ typ:Ident {
 }
 
 With <- "with"i ![A-Za-z0-9] _ first:Variable rest:(_ "," _ Variable)* _ "do"i ![A-Za-z0-9] _ body:Stmt {
-	return pin(c.pos.line, c.pos.col, &ast.With{Recs: exprs(first, rest), Body: asStmt(body)}), nil
+	return pin(c.pos.line, c.pos.col, &ast.With{Recs: listOf[ast.Expr](first, rest), Body: optional[ast.Stmt](body)}), nil
 }
 
-Compound <- "begin"i ![A-Za-z0-9] _ body:Body _ "end"i ![A-Za-z0-9] {
-	return pin(c.pos.line, c.pos.col, &ast.Compound{Body: body.([]ast.Stmt)}), nil
-} / &{ return recovering(c), nil } "begin"i ![A-Za-z0-9] _ body:Body &{ return nextIsDot(), nil } {
-	return pin(c.pos.line, c.pos.col, &ast.Compound{Body: body.([]ast.Stmt), Open: true}), nil
+Compound <- "begin"i ![A-Za-z0-9] _ body:Body open:End {
+	return pin(c.pos.line, c.pos.col, &ast.Compound{Body: body.([]ast.Stmt), Open: open.(bool)}), nil
+}
+
+// The end of a compound statement. Its value is true when it is missing. The
+// choice is made here, so a syntax error does not read the body again.
+End <- _ "end"i ![A-Za-z0-9] {
+	return false, nil
+} / &{ return recovering(c) && nextIsDot(), nil } {
+	return true, nil
 }
 
 Body <- first:Stmt rest:(_ ";" _ Stmt)* {
-	return commands(first, rest), nil
+	return listOf[ast.Stmt](first, rest), nil
 }
 
 Stmt <- label:Label _ ":" _ stmt:Plain {
@@ -673,11 +459,11 @@ ReadName <- "readln"i ![A-Za-z0-9] { return "readln", nil } / "read"i ![A-Za-z0-
 WriteName <- "writeln"i ![A-Za-z0-9] { return "writeln", nil } / "write"i ![A-Za-z0-9] { return "write", nil }
 
 ReadStmt <- name:ReadName _ "(" _ first:Variable rest:(_ "," _ Variable)* _ ")" {
-	return pin(c.pos.line, c.pos.col, &ast.Read{Ln: name.(string) == "readln", Vars: exprs(first, rest)}), nil
+	return pin(c.pos.line, c.pos.col, &ast.Read{Ln: name.(string) == "readln", Vars: listOf[ast.Expr](first, rest)}), nil
 }
 
 WriteStmt <- name:WriteName _ "(" _ first:WriteArg rest:(_ "," _ WriteArg)* _ ")" {
-	return pin(c.pos.line, c.pos.col, &ast.Write{Ln: name.(string) == "writeln", Args: writeArgs(first, rest)}), nil
+	return pin(c.pos.line, c.pos.col, &ast.Write{Ln: name.(string) == "writeln", Args: listOf[ast.WriteArg](first, rest)}), nil
 }
 
 WriteArg <- value:Expr spec:(_ ":" !"=" _ Expr (_ ":" !"=" _ Expr)?)? {
@@ -692,11 +478,11 @@ Empty <- &(Semi / "else"i ![A-Za-z0-9] / "until"i ![A-Za-z0-9] / "end"i ![A-Za-z
 Semi <- ";"
 
 If <- "if"i ![A-Za-z0-9] _ cond:Expr _ "then"i ![A-Za-z0-9] _ yes:Stmt no:(_ "else"i ![A-Za-z0-9] _ Stmt)? {
-	return pin(c.pos.line, c.pos.col, &ast.If{Cond: cond.(ast.Expr), Then: asStmt(yes), Else: elseStmt(no)}), nil
+	return pin(c.pos.line, c.pos.col, &ast.If{Cond: cond.(ast.Expr), Then: optional[ast.Stmt](yes), Else: elseStmt(no)}), nil
 }
 
 While <- "while"i ![A-Za-z0-9] _ cond:Expr _ "do"i ![A-Za-z0-9] _ body:Stmt {
-	return pin(c.pos.line, c.pos.col, &ast.While{Cond: cond.(ast.Expr), Body: asStmt(body)}), nil
+	return pin(c.pos.line, c.pos.col, &ast.While{Cond: cond.(ast.Expr), Body: optional[ast.Stmt](body)}), nil
 }
 
 RepeatStmt <- "repeat"i ![A-Za-z0-9] _ body:Body _ "until"i ![A-Za-z0-9] _ cond:Expr {
@@ -709,14 +495,14 @@ ForStmt <- "for"i ![A-Za-z0-9] _ name:Ident _ ":=" _ from:Expr _ down:Direction 
 		From: from.(ast.Expr),
 		Down: down.(bool),
 		To:   to.(ast.Expr),
-		Body: asStmt(body),
+		Body: optional[ast.Stmt](body),
 	}), nil
 }
 
 Direction <- "downto"i ![A-Za-z0-9] { return true, nil } / "to"i ![A-Za-z0-9] { return false, nil }
 
 CaseStmt <- "case"i ![A-Za-z0-9] _ expr:Expr _ "of"i ![A-Za-z0-9] _ first:Arm rest:(_ ";" _ Arm)* _ ";"? _ "end"i ![A-Za-z0-9] {
-	return pin(c.pos.line, c.pos.col, &ast.Case{Expr: expr.(ast.Expr), Arms: arms(first, rest)}), nil
+	return pin(c.pos.line, c.pos.col, &ast.Case{Expr: expr.(ast.Expr), Arms: listOf[*ast.Arm](first, rest)}), nil
 }
 
 Arm <- first:Const rest:(_ "," _ Const)* _ ":" !"=" _ stmt:Stmt {
@@ -724,19 +510,19 @@ Arm <- first:Const rest:(_ "," _ Const)* _ ":" !"=" _ stmt:Stmt {
 	if stmt != nil {
 		branch = stmt.(ast.Stmt)
 	}
-	return pin(c.pos.line, c.pos.col, &ast.Arm{Labels: exprs(first, rest), Stmt: branch}), nil
+	return pin(c.pos.line, c.pos.col, &ast.Arm{Labels: listOf[ast.Expr](first, rest), Stmt: branch}), nil
 }
 
 VarPart <- "var"i ![A-Za-z0-9] _ list:Decl+ {
-	return decls(list), nil
+	return each[*ast.Decl](list), nil
 }
 
 Decl <- first:Ident rest:(_ "," _ Ident)* _ ":" _ typ:Type _ ";" _ {
-	return pin(c.pos.line, c.pos.col, &ast.Decl{Names: names(first, rest), Type: typ.(ast.Type)}), nil
+	return pin(c.pos.line, c.pos.col, &ast.Decl{Names: listOf[string](first, rest), Type: typ.(ast.Type)}), nil
 } / &{ return recovering(c), nil } first:Ident rest:(_ "," _ Ident)* _ ":" _ id:PosIdent &{ return badTypeTail(), nil } (Comment / !(_ ";") .)+ _ ";" _ {
 	nm := id.(*ast.Name)
 	tn := place(&ast.TypeName{Name: nm.Ident, Skip: true}, nm).(*ast.TypeName)
-	return pin(c.pos.line, c.pos.col, &ast.Decl{Names: names(first, rest), Type: tn}), nil
+	return pin(c.pos.line, c.pos.col, &ast.Decl{Names: listOf[string](first, rest), Type: tn}), nil
 }
 
 Assign <- &{ return recovering(c), nil } left:Variable _ ":=" _ &{ return twoPlainIdents(), nil } id:PosIdent _ Ident {
@@ -749,14 +535,18 @@ Assign <- &{ return recovering(c), nil } left:Variable _ ":=" _ &{ return twoPla
 
 Call <- name:Ident args:Actual? {
 	n := name.(string)
-	if args != nil && (n == "read" || n == "readln" || n == "write" || n == "writeln") {
+	if args != nil && (n == "read" || n == "readln") {
+		// The program can have a procedure of its own with this name.
+		return pin(c.pos.line, c.pos.col, &ast.Read{Ln: n == "readln", Vars: optional[[]ast.Expr](args)}), nil
+	}
+	if args != nil && (n == "write" || n == "writeln") {
 		return nil, errors.New("invalid parameter list")
 	}
-	return pin(c.pos.line, c.pos.col, &ast.Call{Name: n, Args: argsOf(args)}), nil
+	return pin(c.pos.line, c.pos.col, &ast.Call{Name: n, Args: optional[[]ast.Expr](args)}), nil
 }
 
 Actual <- _ "(" _ first:Expr rest:(_ "," _ Expr)* _ ")" {
-	return exprs(first, rest), nil
+	return listOf[ast.Expr](first, rest), nil
 }
 
 Expr <- left:SimpleExpr rel:(_ RelOp _ SimpleExpr)? {
@@ -800,7 +590,7 @@ SetLit <- LBrack _ elems:SetElems? _ RBrack {
 }
 
 SetElems <- first:SetElem rest:(_ "," _ SetElem)* {
-	return setElems(first, rest), nil
+	return listOf[*ast.SetElem](first, rest), nil
 }
 
 SetElem <- low:Expr high:(_ ".." _ Expr)? {
@@ -834,7 +624,7 @@ IndexOp <- _ LBrack _ list:ExprList _ RBrack {
 }
 
 ExprList <- first:Expr rest:(_ "," _ Expr)* {
-	return exprs(first, rest), nil
+	return listOf[ast.Expr](first, rest), nil
 }
 
 FuncCall <- name:Ident args:Actual {

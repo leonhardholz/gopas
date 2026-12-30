@@ -3,7 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"gopas/internal/check"
+	"github.com/leonhardholz/gopas/internal/check"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -315,22 +315,11 @@ func isIdentByte(c byte) bool {
 }
 
 func runLimited(src string, limit time.Duration) (string, error) {
-	ver, err := goVersion()
-	if err != nil {
-		return "", err
-	}
-	dir, err := os.MkdirTemp("", "gopas")
+	dir, err := writeModule(src)
 	if err != nil {
 		return "", err
 	}
 	defer os.RemoveAll(dir)
-	mod := "module example\n\ngo " + ver + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(mod), 0o644); err != nil {
-		return "", err
-	}
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(src), 0o644); err != nil {
-		return "", err
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "go", "run", ".")

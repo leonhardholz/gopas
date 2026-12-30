@@ -1,6 +1,7 @@
 package syntax
 
 import (
+	"bytes"
 	"errors"
 	"sync"
 )
@@ -10,6 +11,19 @@ var (
 	parseMu sync.Mutex
 	active  *parser
 )
+
+// Text returns src without the marks that a system puts around a program: the
+// byte order mark at the start, and the Ctrl-Z of DOS and CP/M at the end.
+// The parser takes the other bytes as they are, so a program can have any
+// encoding that contains ASCII.
+func Text(src []byte) []byte {
+	src = bytes.TrimPrefix(src, []byte("\ufeff"))
+	end := len(bytes.TrimRight(src, " \t\r\n\x1a"))
+	if i := bytes.IndexByte(src[end:], '\x1a'); i >= 0 {
+		return src[:end+i]
+	}
+	return src
+}
 
 // WithRecover turns the misspelling rules on or off. They are on when the
 // option is omitted. A second parse with them off is used when the first
@@ -29,9 +43,8 @@ func WithRecover(on bool) Option {
 	}
 }
 
-// notKeyword is true when the text ahead is an ordinary name. A keyword is
-// rejected without scanning it, so the failure stays on the keyword itself.
-// joinedWord reports a number that runs straight into a word, as in 42div.
+// joinedWord reports a number or a label that runs straight into a word, as
+// in 42div.
 func joinedWord() {
 	p := active
 	if p == nil || p.pt.offset >= len(p.data) || !isLetter(p.data[p.pt.offset]) {
@@ -40,6 +53,8 @@ func joinedWord() {
 	p.addErrAt(errors.New("number and word are not separated"), p.pt.position, nil)
 }
 
+// notKeyword is true when the text ahead is an ordinary name. A keyword is
+// rejected without scanning it, so the failure stays on the keyword itself.
 func notKeyword() bool {
 	p := active
 	if p == nil {
@@ -79,8 +94,8 @@ func variantLabel() bool {
 	return i < len(p.data) && p.data[i] == '('
 }
 
-// emptyQuotes is a string of no characters: '' not followed by another quote.
-// ''' is one quote character, and 'it''s' is a longer string.
+// emptyQuotes is a string of no characters: two quotes without a third one
+// after them. Three quotes begin a string whose first character is a quote.
 func emptyQuotes() bool {
 	p := active
 	if p == nil {
@@ -275,33 +290,36 @@ func skipSpace(data []byte, i int) int {
 		switch data[i] {
 		case ' ', '\t', '\r', '\n':
 			i++
-		case '{':
-			j := i + 1
-			for j < len(data) && data[j] != '}' {
-				j++
-			}
-			if j >= len(data) {
+		case '{', '(':
+			j := commentEnd(data, i)
+			if j < 0 {
 				return i
 			}
-			i = j + 1
-		case '(':
-			if i+1 < len(data) && data[i+1] == '*' {
-				j := i + 2
-				for j+1 < len(data) && !(data[j] == '*' && data[j+1] == ')') {
-					j++
-				}
-				if j+1 >= len(data) {
-					return i
-				}
-				i = j + 2
-				continue
-			}
-			return i
+			i = j
 		default:
 			return i
 		}
 	}
 	return i
+}
+
+// commentEnd returns the index after the comment that starts at i, or -1 if
+// there is none. Either kind of start can go with either kind of end.
+func commentEnd(data []byte, i int) int {
+	if data[i] == '(' {
+		if i++; i >= len(data) || data[i] != '*' {
+			return -1
+		}
+	}
+	for i++; i < len(data); i++ {
+		if data[i] == '}' {
+			return i + 1
+		}
+		if data[i] == '*' && i+1 < len(data) && data[i+1] == ')' {
+			return i + 2
+		}
+	}
+	return -1
 }
 
 func identAt(data []byte, i int) (string, int) {

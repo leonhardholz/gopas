@@ -2,14 +2,16 @@ package runtime
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
-// store is the disk file behind a Pascal file. A local file is temporary and
-// removed by Cleanup. out is set only for a text file that writes to an
+// store is the disk file behind a Pascal file. A file without a name is
+// temporary, and tmp is set if it is still to be removed. out is set only for a text file that writes to an
 // external writer, such as standard output.
 type store struct {
 	f    *os.File
@@ -17,6 +19,7 @@ type store struct {
 	tmp  bool
 	own  bool
 	done bool
+	ro   bool // the disk file can only be read
 }
 
 func remember(s *store) {
@@ -30,6 +33,10 @@ func openStore(s *store, name string, trunc bool, foreign string) *store {
 	if s != nil && s.f != nil {
 		if !s.own && foreign != "" {
 			panic(foreign)
+		}
+		if s.ro {
+			// Only a write opens a file again.
+			panic("write to " + name + ": the file is read-only")
 		}
 		if trunc {
 			if err := s.f.Truncate(0); err != nil {
@@ -46,6 +53,7 @@ func openStore(s *store, name string, trunc bool, foreign string) *store {
 		f   *os.File
 		err error
 		tmp bool
+		ro  bool
 	)
 	if name != "" {
 		flag := os.O_RDWR
@@ -53,26 +61,62 @@ func openStore(s *store, name string, trunc bool, foreign string) *store {
 			flag |= os.O_CREATE | os.O_TRUNC
 		}
 		f, err = os.OpenFile(name, flag, 0o644)
+		if !trunc && (errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EROFS)) {
+			ro = true
+			f, err = os.Open(name)
+		}
 	} else {
 		f, err = os.CreateTemp("", "gopas-")
-		tmp = true
+		// A file that is open can be removed at once, except on Windows.
+		// Nothing remains then, however the program ends.
+		tmp = err == nil && os.Remove(f.Name()) != nil
 	}
 	if err != nil {
 		panic(err)
 	}
-	s = &store{f: f, bw: bufio.NewWriter(f), tmp: tmp, own: true}
+	s = &store{f: f, bw: bufio.NewWriter(f), tmp: tmp, own: true, ro: ro}
 	remember(s)
 	return s
 }
 
 var live []*store
 
-// Cleanup flushes and closes every disk file opened by this package.
+// Cleanup flushes and closes every disk file opened by this package. A file
+// that cannot be written does not keep it from the others.
 func Cleanup() {
-	for _, s := range live {
-		s.close()
+	if len(live) == 0 {
+		return
 	}
-	live = nil
+	defer Cleanup()
+	release(live[len(live)-1])
+}
+
+// must stops the program when a file cannot be written, as on a full disk.
+// A bufio.Writer keeps the first error, so it is enough to test the flush.
+func must(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+// flush writes what is buffered and ends writing.
+func (s *store) flush() {
+	if bw := s.bw; bw != nil {
+		s.bw = nil
+		must(bw.Flush())
+	}
+}
+
+// release closes s and forgets it. The file opened last is often the first
+// to be closed.
+func release(s *store) {
+	for i := len(live) - 1; i >= 0; i-- {
+		if live[i] == s {
+			live = append(live[:i], live[i+1:]...)
+			s.close()
+			return
+		}
+	}
 }
 
 func (s *store) close() {
@@ -80,36 +124,34 @@ func (s *store) close() {
 		return
 	}
 	s.done = true
-	if s.bw != nil {
-		s.bw.Flush()
-		s.bw = nil
-	}
 	if s.f != nil && s.own {
-		name := s.f.Name()
-		s.f.Close()
-		if s.tmp {
-			os.Remove(name)
-		}
+		defer func() {
+			err := s.f.Close()
+			if s.tmp {
+				os.Remove(s.f.Name())
+			}
+			must(err)
+		}()
 	}
+	s.flush()
 }
 
 // Text is a Pascal text file. Output is standard output and Input is standard input.
 // Any other text file is a disk file. Rewrite truncates it and Reset reads it
 // from the first byte. Reads and writes go through a buffer.
 type Text struct {
-	Buf      byte
-	name     string
-	out      io.Writer
-	store    *store
-	br       *bufio.Reader
-	eof      bool
-	gen      bool
-	ready    bool
-	line     bool
-	implicit bool
-	past     bool
-	saw      bool
-	endedNL  bool
+	buf     byte // The buffer variable. Use Cur, which loads it.
+	name    string
+	out     io.Writer
+	store   *store
+	br      *bufio.Reader
+	eof     bool
+	gen     bool
+	ready   bool
+	line    bool
+	inLine  bool // the last character read was not the end of a line
+	partial bool // the line being written has no end yet
+	prompt  *Text
 }
 
 // Output is the program parameter output. Writes are buffered and flushed
@@ -123,20 +165,24 @@ func Input() Text {
 	return t
 }
 
+// FlushFirst makes t write what out holds before t waits for input, so that
+// a prompt written without a line marker is visible.
+func (t *Text) FlushFirst(out *Text) { t.prompt = out }
+
+// Close ends the use of a local file when its routine ends.
+func (t *Text) Close() { release(t.store) }
+
 // Bind records the external name of a program parameter.
 func (t *Text) Bind(name string) { t.name = name }
 
 // Rewrite empties the file and leaves it ready to write.
 // A file connected to an external writer, such as output, stays there.
 func (t *Text) Rewrite() {
-	t.Buf = 0
+	t.buf = 0
 	t.eof = true
 	t.ready = false
 	t.line = false
-	t.implicit = false
-	t.past = false
-	t.saw = false
-	t.endedNL = false
+	t.inLine = false
 	t.br = nil
 	if t.out != nil {
 		t.gen = false
@@ -144,17 +190,21 @@ func (t *Text) Rewrite() {
 	}
 	t.open(true)
 	t.gen = true
+	t.partial = false
 }
 
-// Reset reads the file from the first character.
+// Reset reads the file from the first character. Standard input may be a pipe
+// or a terminal, which cannot go back. Reading then continues where it is.
 func (t *Text) Reset() {
+	if t.store != nil && !t.store.own {
+		if _, err := t.store.f.Seek(0, io.SeekStart); err != nil {
+			return
+		}
+	}
 	t.ready = false
-	t.implicit = false
-	t.past = false
 	t.line = false
-	t.saw = false
-	t.endedNL = false
-	t.Buf = 0
+	t.inLine = false
+	t.buf = 0
 	t.gen = false
 	if t.out != nil {
 		t.eof = false
@@ -168,10 +218,7 @@ func (t *Text) Reset() {
 		}
 		t.open(false)
 	}
-	if t.store.bw != nil {
-		t.store.bw.Flush()
-		t.store.bw = nil
-	}
+	t.store.flush()
 	if _, err := t.store.f.Seek(0, io.SeekStart); err != nil {
 		panic(err)
 	}
@@ -190,18 +237,23 @@ func (t *Text) Put() {
 	if !t.eof {
 		panic("put when not eof")
 	}
-	t.write(string([]byte{t.Buf}))
+	t.write(string([]byte{t.buf}))
 }
 
-// Get advances to the next character. The buffer variable then holds it,
-// or a space when the file is at the end of a line.
+// Cur is the buffer variable. The next character is read from the file only
+// now, so a program does not wait for input before it needs it.
+func (t *Text) Cur() *byte {
+	t.prepare()
+	return &t.buf
+}
+
+// Get advances to the next character. Cur loads it when it is needed.
 func (t *Text) Get() {
 	t.prepare()
 	if t.eof {
 		panic("get past eof")
 	}
-	t.advance()
-	t.prepare()
+	t.ready = false
 }
 
 // prepare loads the buffer variable. A line marker is presented as a space.
@@ -215,52 +267,38 @@ func (t *Text) prepare() {
 	if t.br == nil {
 		t.eof = true
 		t.line = false
-		t.Buf = 0
+		t.buf = 0
 		return
+	}
+	if t.prompt != nil && t.br.Buffered() == 0 {
+		t.prompt.Flush()
 	}
 	b, err := t.br.ReadByte()
-	if err != nil {
-		if t.saw && !t.endedNL && !t.past {
-			t.eof = false
-			t.line = true
-			t.Buf = ' '
-			t.implicit = true
-			return
+	if b == '\r' {
+		// A file from Windows ends a line with two characters.
+		if next, err := t.br.Peek(1); err == nil && next[0] == '\n' {
+			b, _ = t.br.ReadByte()
 		}
-		t.eof = true
-		t.line = false
-		t.Buf = 0
-		t.implicit = false
-		return
 	}
-	t.saw = true
-	t.endedNL = b == '\n'
-	t.eof = false
-	t.implicit = false
-	if b == '\n' {
-		t.line = true
-		t.Buf = ' '
-		return
+	t.eof = err != nil && !t.inLine
+	t.line = err != nil && t.inLine || err == nil && b == '\n'
+	t.inLine = err == nil && !t.line
+	t.buf = b
+	if t.line {
+		t.buf = ' '
 	}
-	t.line = false
-	t.Buf = b
-}
-
-func (t *Text) advance() {
-	if t.implicit {
-		t.implicit = false
-		t.past = true
-	}
-	t.ready = false
 }
 
 func (t *Text) write(s string) {
+	if s != "" {
+		t.partial = s[len(s)-1] != '\n'
+	}
 	if t.out != nil {
 		io.WriteString(t.out, s)
 		return
 	}
 	if t.store == nil || t.store.bw == nil {
-		t.open(t.store == nil)
+		panic("write to a file without rewrite")
 	}
 	t.store.bw.WriteString(s)
 	t.gen = true
@@ -275,9 +313,14 @@ func (t *Text) Ln() {
 	}
 }
 
-// Page writes a form feed. An external writer is flushed.
+// Page ends the line being written and writes a form feed, which is not part of
+// a line: ISO 7185, 6.9.5. An external writer is flushed.
 func (t *Text) Page() {
+	if t.partial {
+		t.write("\n")
+	}
 	t.write("\f")
+	t.partial = false
 	if t.out != nil {
 		t.Flush()
 	}
@@ -286,10 +329,10 @@ func (t *Text) Page() {
 // Flush writes any buffered output.
 func (t *Text) Flush() {
 	if f, ok := t.out.(interface{ Flush() error }); ok {
-		f.Flush()
+		must(f.Flush())
 	}
 	if t.store != nil && t.store.bw != nil {
-		t.store.bw.Flush()
+		must(t.store.bw.Flush())
 	}
 }
 
@@ -311,7 +354,7 @@ func (t *Text) Eoln() bool {
 	return t.eof || t.line
 }
 
-// WriteInt writes n in a field of width columns. Width 0 or less selects the
+// WriteInt writes n in a field of width columns. A negative width selects the
 // default of 11. A value longer than width is written in full.
 func (t *Text) WriteInt(n int, width int) {
 	if width < 0 {
@@ -320,18 +363,15 @@ func (t *Text) WriteInt(n int, width int) {
 	t.write(pad(strconv.FormatInt(int64(n), 10), width, false))
 }
 
-// WriteReal writes x. A negative frac selects scientific notation and a
-// default width of 29. A non-negative frac selects fixed point with that
-// many digits after the point.
-//
-// Scientific form uses 17 significant digits. When a width is given and that
-// form is longer, fewer digits are used so the text fits, down to one digit
-// on each side of the point. A width too small for that shortest form is
-// ignored. Fixed point keeps the requested fraction digits and grows the
-// field when the integer part needs more room.
+// WriteReal writes x. A negative frac selects the floating-point form, whose
+// default width is 24. Otherwise frac is the number of digits after the point,
+// and a number that needs more room than width is written in full.
 func (t *Text) WriteReal(x float64, width, frac int) {
 	if frac >= 0 {
-		s := strconv.FormatFloat(x, 'f', frac, 64)
+		s := formatReal(abs(x), 'f', frac)
+		if x < 0 && strings.Trim(s, "0.") != "" {
+			s = "-" + strings.TrimPrefix(s, "+")
+		}
 		if width < 0 {
 			width = len(s)
 		}
@@ -339,39 +379,60 @@ func (t *Text) WriteReal(x float64, width, frac int) {
 		return
 	}
 	if width < 0 {
-		width = 29
+		width = 24
 	}
-	t.write(pad(fitScientific(x, width), width, false))
+	t.write(pad(floating(x, width), width, false))
 }
 
-// fitScientific prints x in floating form. A non-negative value begins with
-// a blank where a minus sign would be. At most 17 significant digits are
-// used, and fewer when that is what fits in width. A width too small for
-// one digit on each side of the point is ignored.
-func fitScientific(x float64, width int) string {
-	const full = 16
-	sign := byte(' ')
-	ax := x
+// floating is x as in ISO 7185, 6.9.3.4.1: a minus sign or a space, a digit,
+// the point, as many digits as width leaves room for, but at least one, and an
+// exponent of three digits.
+func floating(x float64, width int) string {
+	prec := width - 8
+	if prec < 1 {
+		prec = 1
+	}
+	s := formatReal(abs(x), 'E', prec)
 	if x < 0 {
-		sign = '-'
-		ax = -x
+		s = "-" + s
+	} else {
+		s = " " + s
 	}
-	best := signedSci(ax, 1, sign)
-	for prec := 2; prec <= full; prec++ {
-		s := signedSci(ax, prec, sign)
-		if len(s) > width {
-			break
+	if n := len(s); s[n-3] == '+' || s[n-3] == '-' {
+		s = s[:n-2] + "0" + s[n-2:]
+	}
+	return s
+}
+
+// abs is without the sign of a negative zero, too.
+func abs(x float64) float64 {
+	if x > 0 {
+		return x
+	}
+	return 0 - x
+}
+
+// formatReal is strconv.FormatFloat for ax >= 0, but a value that lies in the
+// middle is rounded up as in ISO 7185, 6.9.3.4, and not to the even digit.
+func formatReal(ax float64, format byte, prec int) string {
+	mantissa := func(prec int) string {
+		s, _, _ := strings.Cut(strconv.FormatFloat(ax, format, prec, 64), "E")
+		return s
+	}
+	const more = 60
+	r := []byte(strconv.FormatFloat(ax, format, prec, 64))
+	s := mantissa(prec + 1)
+	if strings.HasSuffix(s, "5") && mantissa(prec+1+more) == s+strings.Repeat("0", more) {
+		// The value is in the middle. If it was rounded down, the last digit
+		// is even, so the next one needs no carry.
+		if down := strings.TrimSuffix(s[:len(s)-1], "."); strings.HasPrefix(string(r), down) {
+			r[len(down)-1]++
 		}
-		best = s
 	}
-	return best
+	return string(r)
 }
 
-func signedSci(ax float64, prec int, sign byte) string {
-	return string(sign) + strconv.FormatFloat(ax, 'E', prec, 64)
-}
-
-// WriteBool writes TRUE or FALSE. Width 0 or less selects the default of 5.
+// WriteBool writes TRUE or FALSE. A negative width selects the default of 5.
 // The field is exactly width columns, padded on the left or cut on the right.
 func (t *Text) WriteBool(b bool, width int) {
 	s := "FALSE"
@@ -384,7 +445,7 @@ func (t *Text) WriteBool(b bool, width int) {
 	t.write(pad(s, width, true))
 }
 
-// WriteChar writes c. Width 0 or less selects the default of 1.
+// WriteChar writes c. A negative width selects the default of 1.
 // The field is exactly width columns.
 func (t *Text) WriteChar(c byte, width int) {
 	if width < 0 {
@@ -393,7 +454,7 @@ func (t *Text) WriteChar(c byte, width int) {
 	t.write(pad(string([]byte{c}), width, true))
 }
 
-// WriteStr writes s. Width 0 or less selects the length of s.
+// WriteStr writes s. A negative width selects the length of s.
 // The field is exactly width columns.
 func (t *Text) WriteStr(s string, width int) {
 	if width < 0 {
@@ -416,110 +477,129 @@ func pad(s string, width int, exact bool) string {
 }
 
 // ReadChar returns the current character and advances.
-// The buffer variable then holds the next character, as get does.
+// It does not load the character after it, which may still have to be typed.
 // At the end of a line the character is a space, not the line marker.
 func (t *Text) ReadChar() byte {
 	t.prepare()
 	if t.eof {
 		panic("read past eof")
 	}
-	c := t.Buf
-	t.advance()
-	t.prepare()
+	c := t.buf
+	t.ready = false
 	return c
 }
 
 // ReadInt reads an integer, skipping leading spaces and line breaks.
 func (t *Text) ReadInt() int {
+	const least = -int(^uint(0)>>1) - 1
 	t.skipBlank()
-	t.prepare()
-	if t.eof {
-		return 0
-	}
-	sign := 1
-	if t.Buf == '+' || t.Buf == '-' {
-		if t.Buf == '-' {
-			sign = -1
+	sign := t.sign(nil)
+	n, found := 0, false
+	for t.prepare(); !t.eof && t.buf >= '0' && t.buf <= '9'; t.prepare() {
+		d := int(t.buf - '0')
+		// n is negative here, because least has no positive counterpart.
+		if n < least/10 || n*10 < least+d {
+			b := t.digits(append(sign, strconv.FormatInt(int64(n), 10)[1:]...))
+			panic("read: " + string(b) + " is too large for an integer")
 		}
-		t.advance()
-		t.prepare()
+		n = n*10 - d
+		found = true
+		t.ready = false
 	}
-	var n int
-	digits := false
-	for !t.eof && t.Buf >= '0' && t.Buf <= '9' {
-		digits = true
-		n = n*10 + int(t.Buf-'0')
-		t.advance()
-		t.prepare()
+	if !found {
+		t.badNumber(sign, "an integer")
 	}
-	if !digits {
-		return 0
+	if len(sign) > 0 && sign[0] == '-' {
+		return n
 	}
-	return sign * n
+	if n == least {
+		panic("read: " + strconv.FormatInt(int64(n), 10)[1:] + " is too large for an integer")
+	}
+	return -n
 }
 
 // ReadReal reads a real, skipping leading spaces and line breaks.
 func (t *Text) ReadReal() float64 {
 	t.skipBlank()
-	t.prepare()
-	if t.eof {
-		return 0
+	b := t.sign(nil)
+	b = t.digits(b)
+	// A point or an e belongs to the number only when digits follow:
+	// ISO 7185, 6.9.1.
+	if t.next('.') && t.digitAhead(false) {
+		b = t.digits(t.take(b))
 	}
-	var b strings.Builder
-	if t.Buf == '+' || t.Buf == '-' {
-		b.WriteByte(t.Buf)
-		t.advance()
-		t.prepare()
+	if len(b) > 0 && (t.next('e') || t.next('E')) && t.digitAhead(true) {
+		b = t.digits(t.sign(t.take(b)))
 	}
-	sawDigit := false
-	sawDot := false
-	for !t.eof {
-		c := t.Buf
-		switch {
-		case c >= '0' && c <= '9':
-			sawDigit = true
-		case c == '.' && !sawDot:
-			sawDot = true
-		case (c == 'e' || c == 'E') && sawDigit:
-			b.WriteByte(c)
-			t.advance()
-			t.prepare()
-			if !t.eof && (t.Buf == '+' || t.Buf == '-') {
-				b.WriteByte(t.Buf)
-				t.advance()
-				t.prepare()
-			}
-			for !t.eof && t.Buf >= '0' && t.Buf <= '9' {
-				b.WriteByte(t.Buf)
-				t.advance()
-				t.prepare()
-			}
-			goto parsed
-		default:
-			goto parsed
-		}
-		b.WriteByte(c)
-		t.advance()
-		t.prepare()
-	}
-parsed:
-	if !sawDigit {
-		return 0
-	}
-	x, err := strconv.ParseFloat(b.String(), 64)
-	if err != nil {
-		return 0
+	s := string(b)
+	x, err := strconv.ParseFloat(s, 64)
+	switch {
+	case errors.Is(err, strconv.ErrRange):
+		panic("read: " + s + " is too large for a real")
+	case err != nil:
+		t.badNumber(b, "a real")
 	}
 	return x
+}
+
+// next reports that c is the next character of the line.
+func (t *Text) next(c byte) bool {
+	t.prepare()
+	return !t.eof && !t.line && t.buf == c
+}
+
+// digitAhead reports whether a digit is behind the next character, also after
+// a sign if signed is set. It does not wait for more than the current line.
+func (t *Text) digitAhead(signed bool) bool {
+	b, _ := t.br.Peek(1)
+	if signed && len(b) > 0 && (b[0] == '+' || b[0] == '-') {
+		b, _ = t.br.Peek(2)
+		b = b[1:]
+	}
+	return len(b) > 0 && b[0] >= '0' && b[0] <= '9'
+}
+
+// take appends the next character to b and moves past it.
+func (t *Text) take(b []byte) []byte {
+	t.prepare()
+	b = append(b, t.buf)
+	t.ready = false
+	return b
+}
+
+func (t *Text) sign(b []byte) []byte {
+	if t.next('+') || t.next('-') {
+		b = t.take(b)
+	}
+	return b
+}
+
+func (t *Text) digits(b []byte) []byte {
+	for t.prepare(); !t.eof && t.buf >= '0' && t.buf <= '9'; t.prepare() {
+		b = t.take(b)
+	}
+	return b
+}
+
+// badNumber stops the program. b was read, and the rest of the word is added
+// to it for the message.
+func (t *Text) badNumber(b []byte, want string) {
+	for t.prepare(); !t.eof && !t.line && t.buf != ' ' && t.buf != '\t' && len(b) < 20; t.prepare() {
+		b = t.take(b)
+	}
+	if len(b) == 0 {
+		panic("read: end of file, but " + want + " is expected")
+	}
+	panic("read: " + strconv.Quote(string(b)) + " is not " + want)
 }
 
 func (t *Text) skipBlank() {
 	for {
 		t.prepare()
-		if t.eof || (!t.line && t.Buf != ' ' && t.Buf != '\t') {
+		if t.eof || (!t.line && t.buf != ' ' && t.buf != '\t') {
 			return
 		}
-		t.advance()
+		t.ready = false
 	}
 }
 
@@ -534,7 +614,7 @@ func (t *Text) ReadLn() {
 			return
 		}
 		marker := t.line
-		t.advance()
+		t.ready = false
 		if marker {
 			return
 		}

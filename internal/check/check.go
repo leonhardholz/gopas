@@ -2,9 +2,11 @@ package check
 
 import (
 	"fmt"
+	"math"
+	"sort"
 	"strconv"
 
-	"gopas/internal/ast"
+	"github.com/leonhardholz/gopas/internal/ast"
 )
 
 // Error is a violation of Standard Pascal that must be reported before the
@@ -52,6 +54,7 @@ type obj struct {
 	done     bool
 	param    bool
 	fromVar  bool
+	standard bool // input or output as a program parameter
 	byRef    bool
 	block    *scope
 	at       any // declaration, when a later check must point back at it
@@ -146,24 +149,28 @@ type pendingGoto struct {
 
 type checker struct {
 	errs       []Error
+	reported   map[Error]bool
 	scope      *scope
+	prog       *scope // the block of the program
 	seq        *seq
 	fns        []*obj
 	controls   []*obj
 	waiting    map[string][]*pointerType
 	section    map[string]bool
 	gotos      []pendingGoto
-	farGoto    bool
 	hasInput   bool
 	hasOutput  bool
 	usedInput  bool
 	usedOutput bool
+	files      []string     // the program parameters that are bound to disk files
+	strings    map[int]Type // the types of the string constants, by length
 	raw        map[ast.Expr]operand
 	typeOf     map[ast.Type]Type
 	callOf     map[any]*obj
-	sigOf      map[ast.Routine]*obj
-	bodyOf     map[ast.Routine]bool
+	sigOf      map[*ast.Routine]*obj
+	bodyOf     map[*ast.Routine]bool
 	forOf      map[*ast.For]*obj
+	inSet      ast.Expr // the right operand of in, whose members have no limit
 	// records are the record types currently being defined, innermost last.
 	// A field identifier's region is its whole record, including text above
 	// its defining-point and records nested inside it.
@@ -180,13 +187,14 @@ type recFields struct {
 
 func newChecker() *checker {
 	return &checker{
-		waiting: map[string][]*pointerType{},
-		raw:     map[ast.Expr]operand{},
-		typeOf:  map[ast.Type]Type{},
-		callOf:  map[any]*obj{},
-		sigOf:   map[ast.Routine]*obj{},
-		bodyOf:  map[ast.Routine]bool{},
-		forOf:   map[*ast.For]*obj{},
+		reported: map[Error]bool{},
+		waiting:  map[string][]*pointerType{},
+		raw:      map[ast.Expr]operand{},
+		typeOf:   map[ast.Type]Type{},
+		callOf:   map[any]*obj{},
+		sigOf:    map[*ast.Routine]*obj{},
+		bodyOf:   map[*ast.Routine]bool{},
+		forOf:    map[*ast.For]*obj{},
 	}
 }
 
@@ -201,6 +209,7 @@ func Check(p *ast.Program) []Error {
 func (c *checker) run(p *ast.Program) {
 	c.scope = universe()
 	c.pushBlock()
+	c.prog = c.scope
 	seen := map[string]bool{}
 	for i, name := range p.Files {
 		at := fileAt(p, i)
@@ -211,14 +220,14 @@ func (c *checker) run(p *ast.Program) {
 		seen[name] = true
 		if name == "input" {
 			c.hasInput = true
-			c.insert(&obj{name: name, kind: kindVar, typ: textFile, fromVar: false, block: c.scope})
+			c.insert(&obj{name: name, kind: kindVar, typ: textFile, standard: true, block: c.scope})
 		}
 		if name == "output" {
 			c.hasOutput = true
-			c.insert(&obj{name: name, kind: kindVar, typ: textFile, fromVar: false, block: c.scope})
+			c.insert(&obj{name: name, kind: kindVar, typ: textFile, standard: true, block: c.scope})
 		}
 	}
-	c.block(p.Labels, p.LabelAt, p.Consts, p.Types, p.Vars, p.Routines, p.Body)
+	c.block(&p.Block)
 	if p.MissingEnd != nil {
 		c.at(p.MissingEnd, func() { c.errorf(ErrSyntax, "'end'") })
 	}
@@ -228,8 +237,10 @@ func (c *checker) run(p *ast.Program) {
 		}
 		at := fileAt(p, i)
 		o := c.lookup(name)
-		if o == nil || o.kind != kindVar || !isFile(o.typ) {
-			c.at(at, func() { c.errorf(ErrProgramParamFile, name) })
+		if o == nil || o.kind != kindVar {
+			c.at(at, func() { c.errorf(ErrProgramParamKind, name) })
+		} else if isFile(o.typ) {
+			c.files = append(c.files, name)
 		}
 	}
 	c.pop()
@@ -253,9 +264,10 @@ func fileAt(p *ast.Program, i int) any {
 
 func (c *checker) errorf(code Code, args ...any) {
 	err := Error{Code: code, Line: c.line, Col: c.col, Msg: code.format(args...)}
-	if n := len(c.errs); n > 0 && c.errs[n-1] == err {
-		return
+	if c.reported[err] {
+		return // An expression can be checked twice.
 	}
+	c.reported[err] = true
 	c.errs = append(c.errs, err)
 }
 
@@ -340,15 +352,15 @@ func (c *checker) hold(name string) {
 	c.scope.pending[name] = true
 }
 
-func (c *checker) holdBlock(consts []*ast.ConstDef, types []*ast.TypeDef, vars []*ast.Decl, routines []ast.Routine) {
-	for _, d := range consts {
+func (c *checker) holdBlock(b *ast.Block) {
+	for _, d := range b.Consts {
 		c.hold(d.Name)
 	}
-	for _, d := range types {
+	for _, d := range b.Types {
 		c.hold(d.Name)
 		holdEnums(d.Type, c.hold)
 	}
-	for _, d := range vars {
+	for _, d := range b.Vars {
 		for _, name := range d.Names {
 			c.hold(name)
 		}
@@ -356,13 +368,8 @@ func (c *checker) holdBlock(consts []*ast.ConstDef, types []*ast.TypeDef, vars [
 		// Its constants belong to the whole block, including text above.
 		holdEnums(d.Type, c.hold)
 	}
-	for _, r := range routines {
-		switch r := r.(type) {
-		case *ast.Proc:
-			c.hold(r.Name)
-		case *ast.Func:
-			c.hold(r.Name)
-		}
+	for _, r := range b.Routines {
+		c.hold(r.Name)
 	}
 }
 
@@ -402,11 +409,11 @@ func holdFields(list *ast.FieldList, hold func(string)) {
 	}
 }
 
-func (c *checker) block(labels []string, labelAt []*ast.Name, consts []*ast.ConstDef, types []*ast.TypeDef, vars []*ast.Decl, routines []ast.Routine, body []ast.Stmt) {
-	for i, lab := range labels {
+func (c *checker) block(b *ast.Block) {
+	for i, lab := range b.Labels {
 		var at any
-		if i < len(labelAt) {
-			at = labelAt[i]
+		if i < len(b.LabelAt) {
+			at = b.LabelAt[i]
 		}
 		c.at(at, func() {
 			if c.scope.block.declared[lab] {
@@ -420,8 +427,8 @@ func (c *checker) block(labels []string, labelAt []*ast.Name, consts []*ast.Cons
 			c.scope.block.labelAt[lab] = at
 		})
 	}
-	c.holdBlock(consts, types, vars, routines)
-	for _, d := range consts {
+	c.holdBlock(b)
+	for _, d := range b.Consts {
 		c.at(d, func() {
 			v := c.constant(d.Value)
 			if v == nil {
@@ -433,10 +440,10 @@ func (c *checker) block(labels []string, labelAt []*ast.Name, consts []*ast.Cons
 	prevWaiting, prevSection := c.waiting, c.section
 	c.waiting = map[string][]*pointerType{}
 	c.section = map[string]bool{}
-	for _, d := range types {
+	for _, d := range b.Types {
 		c.section[d.Name] = true
 	}
-	for _, d := range types {
+	for _, d := range b.Types {
 		c.at(d, func() {
 			o := &obj{name: d.Name, kind: kindType, open: true}
 			if !c.insert(o) {
@@ -454,14 +461,16 @@ func (c *checker) block(labels []string, labelAt []*ast.Name, consts []*ast.Cons
 			delete(c.waiting, d.Name)
 		})
 	}
-	for name := range c.waiting {
-		if c.section[name] {
-			c.errorf(ErrNotDeclared, name)
-			delete(c.waiting, name)
+	c.inOrder(func() {
+		for name := range c.waiting {
+			if c.section[name] {
+				c.errorf(ErrNotDeclared, name)
+				delete(c.waiting, name)
+			}
 		}
-	}
+	})
 	c.waiting, c.section = prevWaiting, prevSection
-	for _, d := range vars {
+	for _, d := range b.Vars {
 		c.at(d, func() {
 			t := c.denote(d.Type)
 			for _, name := range d.Names {
@@ -469,103 +478,102 @@ func (c *checker) block(labels []string, labelAt []*ast.Name, consts []*ast.Cons
 			}
 		})
 	}
-	fors := c.collectFors(body)
+	fors := c.collectFors(b.Body)
 	prev := c.controls
 	c.controls = append(append([]*obj{}, prev...), fors...)
-	for _, r := range routines {
+	for _, r := range b.Routines {
 		c.routine(r)
 	}
 	c.controls = prev
-	c.stmts(body)
-	for name, ok := range c.scope.block.declared {
-		if ok && c.scope.block.sites[name] == nil {
-			c.at(c.scope.block.labelAt[name], func() { c.errorf(ErrLabelNoStmt, name) })
-		}
-	}
-	for _, o := range c.scope.objs {
-		if o.forward && !o.done {
-			c.at(o.at, func() {
-				if p := ast.NamePos(o.at); p.Line != 0 {
-					c.line, c.col = p.Line, p.Col
-				}
-				c.errorf(ErrForward, o.name)
-			})
-		}
-	}
-}
-
-func (c *checker) routine(r ast.Routine) {
-	switch r := r.(type) {
-	case *ast.Proc:
-		c.proc(r)
-	case *ast.Func:
-		c.fun(r)
-	}
-}
-
-func (c *checker) proc(p *ast.Proc) {
-	defer c.locate(p)()
-	if !p.Forward {
-		if o := c.scope.objs[p.Name]; o != nil && o.kind == kindProc && o.forward && !o.done && len(p.Params) == 0 {
-			o.done = true
-			o.forward = false
-			c.sigOf[p] = o
-			c.bodyOf[p] = true
-			c.routineBody(o, p.Labels, p.LabelAt, p.Consts, p.Types, p.Vars, p.Routines, p.Body)
-			return
-		}
-	}
-	params := c.signature(p.Params)
-	o := &obj{name: p.Name, kind: kindProc, params: params, forward: p.Forward, done: !p.Forward, at: p}
-	if !c.insert(o) {
-		return
-	}
-	c.sigOf[p] = o
-	c.bodyOf[p] = !p.Forward
-	if !p.Forward {
-		c.routineBody(o, p.Labels, p.LabelAt, p.Consts, p.Types, p.Vars, p.Routines, p.Body)
-	}
-}
-
-func (c *checker) fun(f *ast.Func) {
-	defer c.locate(f)()
-	if !f.Forward && f.Result == "" && len(f.Params) == 0 {
-		if o := c.scope.objs[f.Name]; o != nil && o.kind == kindFunc && o.forward && !o.done {
-			o.done = true
-			o.forward = false
-			c.sigOf[f] = o
-			c.bodyOf[f] = true
-			c.fns = append(c.fns, o)
-			c.routineBody(o, f.Labels, f.LabelAt, f.Consts, f.Types, f.Vars, f.Routines, f.Body)
-			c.fns = c.fns[:len(c.fns)-1]
-			if !o.assigned {
-				c.errorf(ErrFuncResult, o.name)
+	c.stmts(b.Body)
+	c.inOrder(func() {
+		for name, ok := range c.scope.block.declared {
+			if ok && c.scope.block.sites[name] == nil {
+				c.at(c.scope.block.labelAt[name], func() { c.errorf(ErrLabelNoStmt, name) })
 			}
-			return
 		}
-		c.errorf(ErrNoResult, f.Name)
+		for _, o := range c.scope.objs {
+			if o.forward && !o.done {
+				c.at(o.at, func() {
+					if p := ast.NamePos(o.at); p.Line != 0 {
+						c.line, c.col = p.Line, p.Col
+					}
+					c.errorf(ErrForward, o.name)
+				})
+			}
+		}
+	})
+}
+
+// inOrder sorts the errors that fn reports by their place in the program. It
+// is for errors found in a map, which Go goes through in a random order.
+func (c *checker) inOrder(fn func()) {
+	n := len(c.errs)
+	fn()
+	errs := c.errs[n:]
+	sort.Slice(errs, func(i, j int) bool {
+		a, b := errs[i], errs[j]
+		if a.Line != b.Line {
+			return a.Line < b.Line
+		}
+		if a.Col != b.Col {
+			return a.Col < b.Col
+		}
+		return a.Msg < b.Msg
+	})
+}
+
+func (c *checker) routine(r *ast.Routine) {
+	defer c.locate(r)()
+	kind := kindProc
+	if r.Func {
+		kind = kindFunc
 	}
-	var result Type = invalid
-	if f.Result != "" {
-		result = c.typeName(f.Result)
-		if !isInvalid(result) && !simpleOrPointer(result) {
-			c.errorf(ErrResultType, f.Name)
+	// The block of a routine that was declared forward has no parameters.
+	if !r.Forward && r.Result == "" && len(r.Params) == 0 && c.resume(r, kind) {
+		return
+	}
+	var result Type
+	if r.Func {
+		result = invalid
+		if r.Result != "" {
+			result = c.typeName(r.Result)
+			if !isInvalid(result) && !simpleOrPointer(result) {
+				c.errorf(ErrResultType, r.Name)
+			}
+		} else if len(r.Params) == 0 {
+			c.errorf(ErrNoResult, r.Name)
 		}
 	}
-	params := c.signature(f.Params)
-	o := &obj{name: f.Name, kind: kindFunc, typ: result, params: params, forward: f.Forward, done: !f.Forward, at: f}
+	params := c.signature(r.Params)
+	c.declare(r, &obj{name: r.Name, kind: kind, typ: result, params: params, forward: r.Forward, done: !r.Forward, at: r})
+}
+
+// resume checks the block r of a routine that was declared forward. It
+// reports false when there is no such routine.
+func (c *checker) resume(r *ast.Routine, kind objKind) bool {
+	o := c.scope.objs[r.Name]
+	if o == nil || o.kind != kind || !o.forward || o.done {
+		return false
+	}
+	o.done = true
+	o.forward = false
+	c.sigOf[r] = o
+	c.bodyOf[r] = true
+	c.routineBody(o, r)
+	return true
+}
+
+// declare enters the routine o of the declaration r, and checks its block
+// unless that follows later.
+func (c *checker) declare(r *ast.Routine, o *obj) {
 	if !c.insert(o) {
 		return
 	}
-	c.sigOf[f] = o
-	c.bodyOf[f] = !f.Forward
-	if !f.Forward {
-		c.fns = append(c.fns, o)
-		c.routineBody(o, f.Labels, f.LabelAt, f.Consts, f.Types, f.Vars, f.Routines, f.Body)
-		c.fns = c.fns[:len(c.fns)-1]
-		if !o.assigned {
-			c.errorf(ErrFuncResult, o.name)
-		}
+	c.sigOf[r] = o
+	c.bodyOf[r] = !o.forward
+	if !o.forward {
+		c.routineBody(o, r)
 	}
 }
 
@@ -578,16 +586,25 @@ func simpleOrPointer(t Type) bool {
 	}
 }
 
-func (c *checker) routineBody(o *obj, labels []string, labelAt []*ast.Name, consts []*ast.ConstDef, types []*ast.TypeDef, vars []*ast.Decl, routines []ast.Routine, body []ast.Stmt) {
+func (c *checker) routineBody(o *obj, r *ast.Routine) {
+	if r.Func {
+		c.fns = append(c.fns, o)
+	}
 	prev := c.seq
 	c.pushBlock()
 	o.inner = c.scope
 	for _, p := range o.params {
 		c.bindParm(p)
 	}
-	c.block(labels, labelAt, consts, types, vars, routines, body)
+	c.block(&r.Block)
 	c.pop()
 	c.seq = prev
+	if r.Func {
+		c.fns = c.fns[:len(c.fns)-1]
+		if !o.assigned {
+			c.errorf(ErrFuncResult, o.name)
+		}
+	}
 }
 
 func (c *checker) bindParm(p *parm) {
@@ -901,12 +918,26 @@ func (c *checker) arrayType(packed bool, index []ast.Type, elem ast.Type) Type {
 		c.errorf(ErrIndexOrdinal)
 		return invalid
 	}
-	if lo, hi, ok := ordinalSpan(idx); ok && lo <= hi {
-		if _, fit := fitLen(lo, hi); !fit {
-			c.errorf(ErrArraySize)
-		}
+	a := &arrayType{packed: packed, index: idx, elem: inner}
+	if components(a) >= math.MaxInt {
+		c.errorf(ErrArraySize)
+		return invalid
 	}
-	return &arrayType{packed: packed, index: idx, elem: inner}
+	return a
+}
+
+// components is about the number of components of t, also counting those of
+// components that are arrays.
+func components(t Type) float64 {
+	a, ok := t.(*arrayType)
+	if !ok {
+		return 1
+	}
+	if a.index == integerType {
+		return math.Inf(1)
+	}
+	lo, hi, _ := ordinalSpan(a.index)
+	return (float64(hi) - float64(lo) + 1) * components(a.elem)
 }
 
 func (c *checker) recordType(r *ast.Record) Type {
@@ -996,10 +1027,16 @@ func (c *checker) fieldList(list *ast.FieldList, rec *recordType, seen map[strin
 	if v.Tag != "" {
 		c.defineFields([]string{v.Tag})
 	}
+	restore := c.locate(v)
+	line, col := c.line, c.col
+	if p := ast.NamePos(v); p.Line != 0 {
+		c.line, c.col = p.Line, p.Col
+	}
 	tag := c.typeName(v.Type)
 	if !isInvalid(tag) && !ordinal(tag) {
 		c.errorf(ErrTagOrdinal, v.Type)
 	}
+	c.line, c.col = line, col
 	if v.Tag != "" {
 		if seen[v.Tag] {
 			c.errorf(ErrDupIdent, v.Tag)
@@ -1011,6 +1048,7 @@ func (c *checker) fieldList(list *ast.FieldList, rec *recordType, seen map[strin
 	part := &variantPart{tag: tag}
 	covered := map[int64]bool{}
 	for _, arm := range v.Arms {
+		done := c.locate(arm)
 		a := variantArm{}
 		for _, lab := range arm.Labels {
 			val := c.constant(lab)
@@ -1029,8 +1067,10 @@ func (c *checker) fieldList(list *ast.FieldList, rec *recordType, seen map[strin
 		if arm.Fields != nil {
 			a.next = c.fieldList(arm.Fields, rec, seen)
 		}
+		done()
 		part.arms = append(part.arms, a)
 	}
+	restore()
 	if !isInvalid(tag) && !covers(tag, covered) {
 		c.errorf(ErrVariantCover, v.Type)
 	}
@@ -1096,7 +1136,7 @@ func (c *checker) constantVal(e ast.Expr) *value {
 	defer c.locate(e)()
 	switch e := e.(type) {
 	case *ast.Int:
-		n, err := strconv.ParseInt(e.Text, 10, 64)
+		n, err := strconv.ParseInt(e.Text, 10, strconv.IntSize)
 		if err != nil {
 			c.errorf(ErrIntRange)
 			return &value{typ: invalid}
@@ -1114,17 +1154,11 @@ func (c *checker) constantVal(e ast.Expr) *value {
 			c.errorf(ErrEmptyString)
 			return &value{typ: invalid}
 		}
-		for _, r := range e.Value {
-			if r > 255 {
-				c.errorf(ErrCharRange)
-				return &value{typ: invalid}
-			}
+		// A character is a byte, also when the program is read from a file.
+		if len(e.Value) == 1 {
+			return &value{typ: charType, known: true, n: int64(e.Value[0]), text: e.Value}
 		}
-		if len([]rune(e.Value)) == 1 {
-			r := []rune(e.Value)[0]
-			return &value{typ: charType, known: true, n: int64(r), text: e.Value}
-		}
-		return &value{typ: stringOf(len([]rune(e.Value))), text: e.Value}
+		return &value{typ: c.stringOf(len(e.Value)), text: e.Value}
 	case *ast.Paren:
 		return c.constant(e.X)
 	case *ast.Name:
@@ -1168,15 +1202,25 @@ func (c *checker) constantVal(e ast.Expr) *value {
 	}
 }
 
-func stringOf(n int) Type {
+// stringOf is the type of a string constant with n characters. Constants of the
+// same length have the same type: ISO 7185, 6.1.7.
+func (c *checker) stringOf(n int) Type {
 	if n <= 1 {
 		return charType
 	}
+	if t := c.strings[n]; t != nil {
+		return t
+	}
 	hi := &value{typ: integerType, known: true, n: int64(n)}
 	lo := &value{typ: integerType, known: true, n: 1}
-	return &arrayType{
+	t := &arrayType{
 		packed: true,
 		index:  &subrangeType{host: integerType, lo: lo, hi: hi},
 		elem:   charType,
 	}
+	if c.strings == nil {
+		c.strings = map[int]Type{}
+	}
+	c.strings[n] = t
+	return t
 }

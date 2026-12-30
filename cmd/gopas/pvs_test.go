@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,8 +13,9 @@ import (
 // The Pascal Validation Suite is a set of independent programs. Each file
 // states its class. Conformance programs must run and report PASS, except
 // the empty program CONF024 and the page check CONF207. Deviance and
-// extension programs must be rejected before they finish. An error-handling
-// pretest must run; the error itself may be left undetected. The other
+// extension programs must be rejected by gopas, not only at run time. An error-handling
+// pretest must run; the error itself may be left undetected, but if it stops
+// the program, there has to be a message. The other
 // classes report implementation facts and must run.
 
 func TestPVS(t *testing.T) {
@@ -62,7 +65,7 @@ func TestPVS(t *testing.T) {
 			case "CONFORMANCE":
 				checkConformance(t, got, path)
 			case "DEVIANCE", "EXTENSION":
-				checkStops(t, got)
+				checkRejected(t, got)
 			case "ERRORHANDLING":
 				if pretest {
 					checkRuns(t, got)
@@ -93,8 +96,14 @@ func runPVS(t *testing.T, path string) pvsResult {
 	if badGo(out) {
 		return pvsResult{kind: "badgo", out: out}
 	}
-	if err != nil {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return pvsResult{kind: "time limit", out: out}
+	}
+	if err != nil && strings.Contains(out, "runtime error: ") && !strings.Contains(out, "goroutine ") {
 		return pvsResult{kind: "stop", out: out}
+	}
+	if err != nil {
+		return pvsResult{kind: "crash", out: out}
 	}
 	return pvsResult{kind: "ran", out: out}
 }
@@ -127,23 +136,21 @@ func checkRuns(t *testing.T, got pvsResult) string {
 	return got.out
 }
 
-func checkStops(t *testing.T, got pvsResult) {
+func checkRejected(t *testing.T, got pvsResult) {
 	t.Helper()
-	if got.kind == "badgo" {
-		t.Fatalf("generated Go did not compile:\n%s", got.out)
-	}
-	if got.kind == "ran" {
-		t.Fatalf("ran to completion\n%s", got.out)
+	if got.kind != "compile" {
+		t.Fatalf("not rejected: %s\n%s", got.kind, got.out)
 	}
 }
 
 func checkError(t *testing.T, got pvsResult) {
 	t.Helper()
-	if got.kind == "badgo" {
-		t.Fatalf("generated Go did not compile:\n%s", got.out)
+	// A designated error may go unreported.
+	switch got.kind {
+	case "compile", "stop", "ran":
+	default:
+		t.Fatalf("%s\n%s", got.kind, got.out)
 	}
-	// A designated error may go unreported. A run that stops, diverges,
-	// or finishes is acceptable. A Go compile error is not.
 }
 
 func badGo(out string) bool {

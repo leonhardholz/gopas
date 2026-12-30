@@ -1,9 +1,7 @@
 package check
 
 import (
-	"unicode"
-
-	"gopas/internal/ast"
+	"github.com/leonhardholz/gopas/internal/ast"
 )
 
 func universe() *scope {
@@ -76,8 +74,8 @@ func (c *checker) stmt(s ast.Stmt) {
 		c.loose(s.Name)
 	case *ast.If:
 		c.condition(s.Cond)
-		c.stmt(s.Then)
-		c.stmt(s.Else)
+		c.branch(s.Then)
+		c.branch(s.Else)
 	case *ast.While:
 		c.condition(s.Cond)
 		c.pushSeq()
@@ -128,7 +126,7 @@ func (c *checker) condition(e ast.Expr) {
 }
 
 func (c *checker) assign(left, right ast.Expr) {
-	dst := c.operand(left, true)
+	dst := c.target(left)
 	src := c.expr(right)
 	if dst.obj != nil && c.controlled(dst.obj) {
 		c.errorf(ErrThreaten, dst.obj.name)
@@ -210,16 +208,24 @@ func (c *checker) caseStmt(s *ast.Case) {
 				continue
 			}
 			if !ordinal(v.typ) || !compatible(v.typ, op.typ) {
-				c.errorf(ErrCaseLabel)
+				c.at(lab, func() { c.errorf(ErrCaseLabel) })
 			} else if v.known {
 				if seen[v.n] {
-					c.errorf(ErrDupCase)
+					c.at(lab, func() { c.errorf(ErrDupCase) })
 				}
 				seen[v.n] = true
 			}
 		}
-		c.stmt(arm.Stmt)
+		c.branch(arm.Stmt)
 	}
+}
+
+// branch checks one alternative of a structured statement. No goto from
+// outside can lead into it.
+func (c *checker) branch(s ast.Stmt) {
+	c.pushSeq()
+	c.stmt(s)
+	c.seq = c.seq.parent
 }
 
 // varInBlock reports that o is a variable of the function or program block
@@ -230,7 +236,7 @@ func varInBlock(o *obj, s *scope) bool {
 
 func (c *checker) withStmt(s *ast.With) {
 	for _, rec := range s.Recs {
-		op := c.operand(rec, true)
+		op := c.operand(rec)
 		if isInvalid(op.typ) {
 			c.pushWith(nil, rec)
 			continue
@@ -243,7 +249,7 @@ func (c *checker) withStmt(s *ast.With) {
 		}
 		c.pushWith(r, rec)
 	}
-	c.stmt(s.Body)
+	c.branch(s.Body)
 	for range s.Recs {
 		c.pop()
 	}
@@ -273,16 +279,15 @@ func (c *checker) read(s *ast.Read) {
 		return
 	}
 	if o.predef == "" {
-		args := make([]ast.Expr, len(s.Vars))
-		copy(args, s.Vars)
-		c.callObj(o, args, true)
+		c.noteCall(s, o)
+		c.callObj(o, s.Vars, true)
 		return
 	}
 	vars := s.Vars
 	var file operand
 	hasFile := false
 	if len(vars) > 0 {
-		first := c.operand(vars[0], true)
+		first := c.operand(vars[0])
 		if isFile(first.typ) && first.vr {
 			file = first
 			hasFile = true
@@ -306,12 +311,11 @@ func (c *checker) read(s *ast.Read) {
 			return
 		}
 		for _, v := range vars {
-			op := c.operand(v, true)
+			op := c.operand(v)
 			c.threatObj(op.obj)
 			if !op.vr && !isInvalid(op.typ) {
 				c.errorf(ErrReadVar)
 			}
-			c.walkComponent(v, true)
 			h := host(op.typ)
 			if !isInvalid(op.typ) && h != integerType && h != realType && h != charType {
 				c.errorf(ErrReadType)
@@ -329,12 +333,11 @@ func (c *checker) read(s *ast.Read) {
 		return
 	}
 	for _, v := range vars {
-		op := c.operand(v, true)
+		op := c.operand(v)
 		c.threatObj(op.obj)
 		if !op.vr && !isInvalid(op.typ) {
 			c.errorf(ErrReadVar)
 		}
-		c.forbidComponent(v)
 		if !assignCompat(op.typ, ft.elem) {
 			c.errorf(ErrReadMismatch)
 		}
@@ -371,7 +374,7 @@ func (c *checker) write(s *ast.Write) {
 	var file operand
 	hasFile := false
 	if len(args) > 0 && args[0].Width == nil && args[0].Frac == nil {
-		first := c.operand(args[0].Value, true)
+		first := c.operand(args[0].Value)
 		if isFile(first.typ) && first.vr {
 			file = first
 			hasFile = true
@@ -386,8 +389,8 @@ func (c *checker) write(s *ast.Write) {
 		file = operand{typ: textFile}
 	}
 	if _, text := file.typ.(textType); text {
-		if s.Ln && len(args) == 0 {
-			return
+		if !s.Ln && len(args) == 0 {
+			c.errorf(ErrWriteValue)
 		}
 		for _, a := range args {
 			c.writeArg(a, true)
@@ -464,7 +467,7 @@ func (c *checker) callObj(o *obj, args []ast.Expr, asStmt bool) Type {
 			c.errorf(ErrIsFunc, o.name)
 			return invalid
 		}
-		return c.predef(o, args, asStmt)
+		return c.predef(o, args)
 	}
 	switch o.kind {
 	case kindProc:
@@ -500,7 +503,7 @@ func (c *checker) match(params []*parm, args []ast.Expr) {
 				c.confActual(p, args[i], true, groups)
 				continue
 			}
-			op := c.operand(args[i], true)
+			op := c.operand(args[i])
 			c.threatObj(op.obj)
 			if !op.vr && !isInvalid(op.typ) {
 				c.errorf(ErrVarParam)
@@ -527,7 +530,9 @@ func (c *checker) match(params []*parm, args []ast.Expr) {
 			o := c.lookup(name.Ident)
 			if o == nil || o.predef != "" || !congruous(p, o) {
 				c.errorf(ErrProcMismatch)
+				continue
 			}
+			c.raw[name] = operand{typ: o.typ, obj: o}
 		}
 	}
 }
@@ -542,7 +547,7 @@ type confGroup struct {
 func (c *checker) confActual(p *parm, arg ast.Expr, byRef bool, groups map[*confSection]confGroup) {
 	var op operand
 	if byRef {
-		op = c.operand(arg, true)
+		op = c.operand(arg)
 		c.threatObj(op.obj)
 		if !op.vr && !isInvalid(op.typ) {
 			c.errorf(ErrVarParam)
@@ -606,7 +611,7 @@ func (c *checker) schemaBounds(actual Type, schema *confSchema) ([][2]int64, boo
 		if !ok {
 			return nil, false
 		}
-		lo, hi, known := indexLimits(a.index)
+		lo, hi, known := ordinalSpan(a.index)
 		if !known {
 			return nil, false
 		}
@@ -618,30 +623,6 @@ func (c *checker) schemaBounds(actual Type, schema *confSchema) ([][2]int64, boo
 		schema = schema.nested
 	}
 	return out, true
-}
-
-func indexLimits(t Type) (int64, int64, bool) {
-	if s, ok := t.(*subrangeType); ok {
-		if s.lo == nil || s.hi == nil || !s.lo.known || !s.hi.known {
-			return 0, 0, false
-		}
-		return s.lo.n, s.hi.n, true
-	}
-	switch h := host(t).(type) {
-	case *enumType:
-		if len(h.names) == 0 {
-			return 0, 0, false
-		}
-		return 0, int64(len(h.names) - 1), true
-	case *basic:
-		switch h {
-		case booleanType:
-			return 0, 1, true
-		case charType:
-			return 0, unicode.MaxRune, true
-		}
-	}
-	return 0, 0, false
 }
 
 func sameBounds(a, b [][2]int64) bool {
@@ -745,23 +726,10 @@ func (c *checker) threatObj(o *obj) {
 }
 
 // forbidComponent rejects a variable parameter that is a tag field or a
-// component of a packed variable. A file or a pointer still has its own
-// identity inside a packed structure; new and reset receive those in the
-// ISO acceptance test. readChar allows one character of a string type,
-// which textfile read accepts.
+// component of a packed variable: ISO 7185, 6.6.3.3. An unpacked variable that
+// is a component of a packed one is not packed itself: 6.4.3.1. The parameters
+// of the required procedures, such as new and reset, are not variable parameters.
 func (c *checker) forbidComponent(e ast.Expr) {
-	c.walkComponent(e, false)
-}
-
-func packedCarrier(t Type) bool {
-	if isFile(t) {
-		return true
-	}
-	_, ok := t.(*pointerType)
-	return ok
-}
-
-func (c *checker) walkComponent(e ast.Expr, readChar bool) {
 	if e == nil {
 		return
 	}
@@ -770,7 +738,7 @@ func (c *checker) walkComponent(e ast.Expr, readChar bool) {
 			c.errorf(ErrTagVar)
 			return
 		}
-		if op.obj.packedField && !packedCarrier(op.typ) {
+		if op.obj.packedField {
 			c.errorf(ErrPackedVar)
 			return
 		}
@@ -788,31 +756,24 @@ func (c *checker) walkComponent(e ast.Expr, readChar bool) {
 					c.errorf(ErrTagVar)
 					return
 				}
-				if rec.packed && !packedCarrier(f.typ) {
+				if rec.packed {
 					c.errorf(ErrPackedVar)
 					return
 				}
 				break
 			}
 		}
-		c.walkComponent(e.Base, readChar)
 	case *ast.Indexed:
 		if base, ok := c.raw[e.Base]; ok {
-			if a, ok := base.typ.(*arrayType); ok && a.packed && !packedCarrier(a.elem) {
-				// Textfile read may store into one character of a string.
-				// A variable parameter may not.
-				_, str := stringLen(base.typ)
-				if !str || !readChar {
-					c.errorf(ErrPackedVar)
-					return
-				}
+			if a, ok := base.typ.(*arrayType); ok && a.packed {
+				c.errorf(ErrPackedVar)
+				return
 			}
 		}
-		c.walkComponent(e.Base, readChar)
 	}
 }
 
-func (c *checker) predef(o *obj, args []ast.Expr, asStmt bool) Type {
+func (c *checker) predef(o *obj, args []ast.Expr) Type {
 	switch o.predef {
 	case "abs", "sqr":
 		return c.numericFunc(args, true)
@@ -906,7 +867,7 @@ func (c *checker) predefFunc(name string, args []ast.Expr) Type {
 	if o == nil {
 		return invalid
 	}
-	return c.predef(o, args, false)
+	return c.predef(o, args)
 }
 
 func (c *checker) numericFunc(args []ast.Expr, keep bool) Type {
@@ -963,12 +924,11 @@ func (c *checker) fileArg(args []ast.Expr, textOnly bool) {
 		c.errorf(ErrArgCount)
 		return
 	}
-	op := c.operand(args[0], true)
+	op := c.operand(args[0])
 	if !op.vr || !isFile(op.typ) {
 		c.errorf(ErrNeedFile)
 		return
 	}
-	c.forbidComponent(args[0])
 	if textOnly {
 		if _, ok := op.typ.(textType); !ok {
 			c.errorf(ErrNeedText)
@@ -977,7 +937,11 @@ func (c *checker) fileArg(args []ast.Expr, textOnly bool) {
 }
 
 func (c *checker) fileVar(args []ast.Expr, textOnly bool) {
-	if len(args) == 0 && textOnly {
+	if len(args) == 0 {
+		if !textOnly {
+			c.errorf(ErrArgCount)
+			return
+		}
 		if !c.hasOutput {
 			c.errorf(ErrPage)
 		}
@@ -1040,7 +1004,7 @@ func packSpan(unpacked, packed *arrayType, start int64) bool {
 }
 
 func (c *checker) transferArray(name string, e ast.Expr, packed, dest bool) *arrayType {
-	op := c.operand(e, true)
+	op := c.operand(e)
 	if dest {
 		c.threatObj(op.obj)
 	}
@@ -1072,13 +1036,12 @@ func (c *checker) newDispose(name string, args []ast.Expr) {
 		c.errorf(ErrNeedPtr, name)
 		return
 	}
-	op := c.operand(args[0], true)
+	op := c.operand(args[0])
 	c.threatObj(op.obj)
 	_, isPtr := op.typ.(*pointerType)
-	if !op.vr && !isInvalid(op.typ) && !(name == "dispose" && (c.opt.DisposeExpr || isPtr)) {
+	if !op.vr && !isInvalid(op.typ) && !(name == "dispose" && isPtr) {
 		c.errorf(ErrNeedPtr, name)
 	}
-	c.forbidComponent(args[0])
 	p, ok := op.typ.(*pointerType)
 	if !ok {
 		if !isInvalid(op.typ) {
@@ -1147,42 +1110,13 @@ func variantByLabel(part *variantPart, n int64) *variantArm {
 
 func (c *checker) collectFors(stmts []ast.Stmt) []*obj {
 	var out []*obj
-	var walk func(ast.Stmt)
-	walk = func(s ast.Stmt) {
-		if s == nil {
-			return
-		}
-		switch s := s.(type) {
-		case *ast.For:
+	for _, s := range stmts {
+		if s, ok := s.(*ast.For); ok {
 			if o := c.lookup(s.Name); o != nil && o.kind == kindVar && o.fromVar && varInBlock(o, c.scope) {
 				out = append(out, o)
 			}
-			walk(s.Body)
-		case *ast.Labeled:
-			walk(s.Stmt)
-		case *ast.Compound:
-			for _, st := range s.Body {
-				walk(st)
-			}
-		case *ast.If:
-			walk(s.Then)
-			walk(s.Else)
-		case *ast.While:
-			walk(s.Body)
-		case *ast.Repeat:
-			for _, st := range s.Body {
-				walk(st)
-			}
-		case *ast.Case:
-			for _, arm := range s.Arms {
-				walk(arm.Stmt)
-			}
-		case *ast.With:
-			walk(s.Body)
 		}
-	}
-	for _, s := range stmts {
-		walk(s)
+		out = append(out, c.collectFors(ast.Inner(s))...)
 	}
 	return out
 }
@@ -1211,9 +1145,6 @@ func (c *checker) resolveGoto(g pendingGoto) {
 		return
 	}
 	if site == home.top && encloses(home, g.block) {
-		if home != g.block {
-			c.farGoto = true
-		}
 		return
 	}
 	c.errorf(ErrGoto, g.name)
