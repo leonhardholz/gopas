@@ -1474,6 +1474,18 @@ func TestCaseLabelPlace(t *testing.T) {
 	}
 }
 
+func TestPackAlwaysChecked(t *testing.T) {
+	src := `program p(output);
+var a: array [1..4] of integer; z: packed array [1..2] of integer; i: integer;
+begin for i := 1 to 4 do a[i] := i; pack(a, 3, z); writeln(z[2]:1); i := 4; %s end.
+`
+	for _, body := range []string{"pack(a, i, z)", "unpack(z, a, i)", "pack(a, i - 4, z)"} {
+		if _, err := runOutput(t, fmt.Sprintf(src, body), nil); err == nil || !strings.Contains(err.Error(), "4\nruntime error: index out of range\n") {
+			t.Errorf("%s: %v", body, err)
+		}
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
@@ -2297,8 +2309,6 @@ func TestRangeChecks(t *testing.T) {
 	stops := []string{
 		`program p; var i: 1..9; begin for i := 0 to 10 do begin end end.`,
 		`program p; var a: set of 1..5; begin a := [3, 6] end.`,
-		`program p; var a: array [1..4] of integer; z: packed array [1..2] of integer; i: integer;
-begin i := 4; pack(a, i, z) end.`,
 		`program p; type e = (one, two, three); var f: file of two..three; begin rewrite(f); write(f, one) end.`,
 	}
 	for _, src := range stops {
@@ -2308,8 +2318,6 @@ begin i := 4; pack(a, i, z) end.`,
 	}
 	open := []string{
 		`program p; var i: 1..9; begin for i := 10 to 0 do begin end end.`,
-		`program p; var a: array [1..4] of integer; z: packed array [1..2] of integer; i: integer;
-begin i := 4; pack(a, i, z) end.`,
 	}
 	for _, src := range open {
 		if err := runOpt(t, src, nil); err != nil {

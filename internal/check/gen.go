@@ -1897,10 +1897,10 @@ func (g *gen) transfer(unpacked, index, packed ast.Expr, pack bool) {
 	off := g.packOff(unpacked, index)
 	dst, src := g.asSlice(packed), g.asSlice(unpacked)
 	if pack {
-		g.line("rtPack(%s, %s, %s, %t)", dst, src, off, g.opt.Range)
+		g.line("rtPack(%s, %s, %s)", dst, src, off)
 		return
 	}
-	g.line("rtUnpack(%s, %s, %s, %t)", dst, src, off, g.opt.Range)
+	g.line("rtUnpack(%s, %s, %s)", dst, src, off)
 }
 
 func (g *gen) packOff(arr, index ast.Expr) string {

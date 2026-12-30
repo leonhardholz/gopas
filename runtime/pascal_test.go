@@ -491,18 +491,27 @@ func TestSetFit(t *testing.T) {
 }
 
 func TestPackCheck(t *testing.T) {
-	src := []int{1, 2, 3, 4}
-	dst := []int{0, 0}
-	Pack(dst, src, 3, false)
-	if dst[0] != 4 || dst[1] != 0 {
-		t.Fatalf("partial pack: %v", dst)
+	src, dst := []int{1, 2, 3, 4}, []int{0, 0}
+	Pack(dst, src, 2)
+	Unpack(dst, src, 0)
+	if fmt.Sprint(dst, src) != "[3 4] [3 4 3 4]" {
+		t.Fatalf("got %v %v", dst, src)
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("pack past the end did not stop")
+	for _, start := range []int{-1, 3, 5} {
+		for name, fn := range map[string]func(){
+			"pack":   func() { Pack(dst, src, start) },
+			"unpack": func() { Unpack(dst, src, start) },
+		} {
+			func() {
+				defer func() {
+					if recover() == nil {
+						t.Errorf("%s at %d did not stop", name, start)
+					}
+				}()
+				fn()
+			}()
 		}
-	}()
-	Pack(dst, src, 3, true)
+	}
 }
 
 func TestFileRoundTrip(t *testing.T) {

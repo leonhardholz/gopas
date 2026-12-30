@@ -124,31 +124,17 @@ func Idx(i, lo, hi int) int {
 }
 
 // Pack copies len(dst) components from src, starting at the zero-based index start.
-// When check is set, a start that does not leave room for every component panics.
-// Otherwise a start past the end copies nothing, and a start that runs past the
-// end copies only the components that remain.
-func Pack[T any](dst, src []T, start int, check bool) {
-	if start < 0 || start > len(src) || start+len(dst) > len(src) {
-		if check {
-			panic("pack")
-		}
-		if start < 0 || start > len(src) {
-			return
-		}
+func Pack[T any](dst, src []T, start int) {
+	if start < 0 || start > len(src)-len(dst) {
+		panic("index out of range")
 	}
 	copy(dst, src[start:])
 }
 
 // Unpack copies src into dst, starting at the zero-based index start.
-// When check is set, a start that does not leave room for every component panics.
-func Unpack[T any](src, dst []T, start int, check bool) {
-	if start < 0 || start > len(dst) || start+len(src) > len(dst) {
-		if check {
-			panic("unpack")
-		}
-		if start < 0 || start > len(dst) {
-			return
-		}
+func Unpack[T any](src, dst []T, start int) {
+	if start < 0 || start > len(dst)-len(src) {
+		panic("index out of range")
 	}
 	copy(dst[start:], src)
 }
