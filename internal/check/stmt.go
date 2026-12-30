@@ -947,7 +947,11 @@ func (c *checker) fileArg(args []ast.Expr, textOnly bool) {
 }
 
 func (c *checker) fileVar(args []ast.Expr, textOnly bool) {
-	if len(args) == 0 && textOnly {
+	if len(args) == 0 {
+		if !textOnly {
+			c.errorf(ErrArgCount)
+			return
+		}
 		if !c.hasOutput {
 			c.errorf(ErrPage)
 		}
