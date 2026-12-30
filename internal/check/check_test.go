@@ -38,6 +38,7 @@ func TestViolations(t *testing.T) {
 		{"program p(output); label 1; begin goto 2 end.", "not declared"},
 		{"program p(output); var f: file of integer; begin f := f end.", "type conflict"},
 		{"program p(f); var f: integer; begin end.", "not a file"},
+		{"program p(output); var s: packed array [1..3] of char; procedure q(a, b: packed array [l..h: integer] of char); begin end; begin s := 'abc'; q(s, 'abc') end.", "requires the same type"},
 		{"program p(output); type a = (red, red); begin end.", "declared twice"},
 		{"program p(output); type r = record case boolean of true: () end; begin end.", "cover"},
 		{"program p(output); const s = 'abc'; begin if s[1] = 'a' then end.", "index requires a variable"},

@@ -1385,6 +1385,18 @@ end.
 	}
 }
 
+func TestStringsInOneSection(t *testing.T) {
+	src := `program p(output);
+const k = 'ghi';
+procedure s(a, b: packed array [l..h: integer] of char);
+begin writeln(a[l], b[h], h:2) end;
+begin s('abc', 'def'); s(k, 'jkl') end.
+`
+	if got := runGenerated(t, src); got != "af 3\ngl 3\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

@@ -159,6 +159,7 @@ type checker struct {
 	hasOutput  bool
 	usedInput  bool
 	usedOutput bool
+	strings    map[int]Type // the types of the string constants, by length
 	raw        map[ast.Expr]operand
 	typeOf     map[ast.Type]Type
 	callOf     map[any]*obj
@@ -1134,7 +1135,7 @@ func (c *checker) constantVal(e ast.Expr) *value {
 		if len(e.Value) == 1 {
 			return &value{typ: charType, known: true, n: int64(e.Value[0]), text: e.Value}
 		}
-		return &value{typ: stringOf(len(e.Value)), text: e.Value}
+		return &value{typ: c.stringOf(len(e.Value)), text: e.Value}
 	case *ast.Paren:
 		return c.constant(e.X)
 	case *ast.Name:
@@ -1178,15 +1179,25 @@ func (c *checker) constantVal(e ast.Expr) *value {
 	}
 }
 
-func stringOf(n int) Type {
+// stringOf is the type of a string constant with n characters. Constants of the
+// same length have the same type: ISO 7185, 6.1.7.
+func (c *checker) stringOf(n int) Type {
 	if n <= 1 {
 		return charType
 	}
+	if t := c.strings[n]; t != nil {
+		return t
+	}
 	hi := &value{typ: integerType, known: true, n: int64(n)}
 	lo := &value{typ: integerType, known: true, n: 1}
-	return &arrayType{
+	t := &arrayType{
 		packed: true,
 		index:  &subrangeType{host: integerType, lo: lo, hi: hi},
 		elem:   charType,
 	}
+	if c.strings == nil {
+		c.strings = map[int]Type{}
+	}
+	c.strings[n] = t
+	return t
 }
