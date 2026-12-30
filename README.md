@@ -115,7 +115,7 @@ The defaults are short-circuit `and` and `or`, no overflow check, no range check
 
 - `-complete` evaluates both operands of `and` and `or`.
 - `-overflow` stops the program when integer arithmetic overflows.
-- `-range` stops when a value is outside its range, or a `case` has no matching label.
+- `-range` stops when a value is outside its range, a `case` has no matching label, or a width in `write` is less than 1.
 - `-disposeexpr` has no effect any more. `dispose` always allows a pointer expression, as the standard does.
 
 The options only add checks. None of them turns off a safety check of Go. For example, an index outside an array always stops the program.
@@ -126,7 +126,7 @@ The options only add checks. None of them turns off a safety check of Go. For ex
 
 ## What the translation does not carry out
 
-`packed` does not change the layout. A packed array, record, set, or file uses the same storage as the unpacked form. The checker still treats them as different where the standard does, and `pack` and `unpack` still copy elements.
+`packed` does not change the layout. A packed array, record, set, or file uses the same storage as the unpacked form. The checker still treats them as different where the standard does, except that a packed and an unpacked set can be assigned to each other. `pack` and `unpack` still copy elements.
 
 A variant record stores every field of every variant at once. The variants do not overlap. `new(p, c1, …, cn)` and `dispose(p, c1, …, cn)` check that the constants select a variant, then allocate or clear the pointer as `new(p)` and `dispose(p)` do. The constants are not written into the tag.
 
@@ -186,7 +186,7 @@ A conformance program must run and report PASS. The empty program is the excepti
 
 ## Limits
 
-gopas implements the language of ISO 7185:1990 and rejects a program that depends on an extension from another compiler.
+gopas implements the language of ISO 7185:1990 at level 1 and rejects a program that depends on an extension from another compiler. [COMPLIANCE.md](COMPLIANCE.md) lists the exceptions, the errors that are not reported, and what the standard leaves to the implementation.
 
 `integer` is Go's `int`. `maxint` is the largest value of that type, and the smallest integer is `-maxint - 1`. On a 64-bit machine `maxint` is 9223372036854775807, on a 32-bit machine 2147483647. An integer operation that overflows wraps within that range. With `-overflow`, the program stops instead.
 
@@ -206,7 +206,7 @@ A line of a text file ends with a line feed, or with a carriage return and a lin
 
 `write` of a real with no fraction width uses scientific notation with an exponent of three digits, such as `1.2500000000000000E+001`. A larger width gives more digits. A fraction width selects fixed point with that many digits after the decimal point. When the total width is omitted, an integer uses 11 columns, a real in scientific form uses 24, a boolean uses 5 (`TRUE` or `FALSE`), a character uses 1, and a string uses its own length. A value longer than the requested width is written in full, except a boolean or a string, which is cut to fit.
 
-A violation of a language rule is reported and the program is not run. A designated error is a situation the standard lists as an error and allows an implementation to leave undetected. gopas may let such a program continue. Storing a value outside a subrange is one of these: the value is kept, unless `-range` is set, in which case the program stops. An index outside an array still stops the program, because a Go array has a fixed length.
+A violation of a language rule is reported and the program is not run. A designated error is a situation the standard lists as an error and allows an implementation to leave undetected. gopas may let such a program continue, and [COMPLIANCE.md](COMPLIANCE.md) says for each error what happens. Storing a value outside a subrange is one of these: the value is kept, unless `-range` is set, in which case the program stops. An index outside an array still stops the program, because a Go array has a fixed length.
 
 ## License
 
