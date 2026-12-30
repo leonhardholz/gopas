@@ -67,7 +67,12 @@ func (f *File[T]) Get() {
 
 func (f *File[T]) load() {
 	var v T
-	err := readVal(f.br, reflect.ValueOf(&v).Elem())
+	var err error
+	if unsafe.Sizeof(v) == 0 {
+		_, err = f.br.ReadByte()
+	} else {
+		err = readVal(f.br, reflect.ValueOf(&v).Elem())
+	}
 	if err == io.EOF {
 		f.eof = true
 		return
@@ -87,7 +92,10 @@ func (f *File[T]) Put() {
 	if f.store == nil || f.store.bw == nil {
 		panic("write to a file without rewrite")
 	}
-	if err := writeVal(f.store.bw, reflect.ValueOf(&f.Buf).Elem()); err != nil {
+	if unsafe.Sizeof(f.Buf) == 0 {
+		// An empty record needs a byte, or the file would have no end.
+		must(f.store.bw.WriteByte(0))
+	} else if err := writeVal(f.store.bw, reflect.ValueOf(&f.Buf).Elem()); err != nil {
 		panic(err)
 	}
 	f.eof = true

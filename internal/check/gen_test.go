@@ -1544,6 +1544,23 @@ begin outer(a); couter(b); writeln end.
 	}
 }
 
+func TestFileOfEmptyRecord(t *testing.T) {
+	src := `program p(output);
+type e = record end;
+var f: file of e; g: file of array [1..3] of e; n: integer;
+begin
+  rewrite(f); put(f); put(f); reset(f); n := 0;
+  while not eof(f) and (n < 9) do begin get(f); n := n + 1 end;
+  rewrite(g); put(g); reset(g);
+  while not eof(g) and (n < 9) do begin get(g); n := n + 1 end;
+  writeln(n:1)
+end.
+`
+	if got := runGenerated(t, src); got != "3\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
