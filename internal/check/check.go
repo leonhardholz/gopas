@@ -1118,7 +1118,7 @@ func (c *checker) constantVal(e ast.Expr) *value {
 	defer c.locate(e)()
 	switch e := e.(type) {
 	case *ast.Int:
-		n, err := strconv.ParseInt(e.Text, 10, 64)
+		n, err := strconv.ParseInt(e.Text, 10, strconv.IntSize)
 		if err != nil {
 			c.errorf(ErrIntRange)
 			return &value{typ: invalid}

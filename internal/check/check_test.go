@@ -3,6 +3,7 @@ package check
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -782,6 +783,14 @@ func has(errs []Error, sub string) bool {
 		}
 	}
 	return false
+}
+
+func TestIntegerTooLarge(t *testing.T) {
+	large := strconv.FormatUint(1<<(strconv.IntSize-1), 10) // maxint + 1
+	errs := Check(parseSource(t, "program p; var i: integer; begin i := "+large+" end."))
+	if len(errs) != 1 || errs[0].Code != ErrIntRange {
+		t.Errorf("got %v", errs)
+	}
 }
 
 func parseSource(t *testing.T, src string) *ast.Program {
