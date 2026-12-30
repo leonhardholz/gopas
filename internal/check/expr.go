@@ -15,7 +15,7 @@ type operand struct {
 }
 
 func (c *checker) expr(e ast.Expr) operand {
-	op := c.operand(e, false)
+	op := c.operand(e)
 	op.typ = factor(op.typ)
 	return op
 }
@@ -27,7 +27,7 @@ func factor(t Type) Type {
 	return t
 }
 
-func (c *checker) operand(e ast.Expr, target bool) (op operand) {
+func (c *checker) operand(e ast.Expr) (op operand) {
 	defer c.locate(e)()
 	defer func() {
 		if e != nil && c.raw != nil {
@@ -41,7 +41,7 @@ func (c *checker) operand(e ast.Expr, target bool) (op operand) {
 	case *ast.Nil:
 		return operand{typ: nilT}
 	case *ast.Name:
-		return c.name(e.Ident, target)
+		return c.name(e.Ident)
 	case *ast.Paren:
 		inner := c.expr(e.X)
 		return operand{typ: inner.typ, val: inner.val}
@@ -78,7 +78,7 @@ func (c *checker) operand(e ast.Expr, target bool) (op operand) {
 	case *ast.Indexed:
 		return c.indexed(e.Base, e.Indexes)
 	case *ast.Select:
-		base := c.operand(e.Base, true)
+		base := c.operand(e.Base)
 		rec, ok := base.typ.(*recordType)
 		if isInvalid(base.typ) {
 			return operand{typ: invalid}
@@ -98,7 +98,7 @@ func (c *checker) operand(e ast.Expr, target bool) (op operand) {
 		c.loose(e.Name)
 		return operand{typ: invalid}
 	case *ast.Deref:
-		base := c.operand(e.Base, true)
+		base := c.operand(e.Base)
 		if isInvalid(base.typ) {
 			return operand{typ: invalid}
 		}
@@ -151,7 +151,7 @@ func signed(op string, v *value) *value {
 	return &out
 }
 
-func (c *checker) name(ident string, target bool) operand {
+func (c *checker) name(ident string) operand {
 	o := c.lookup(ident)
 	if o == nil {
 		c.errorf(ErrNotDeclared, ident)
@@ -173,9 +173,6 @@ func (c *checker) name(ident string, target bool) operand {
 	case kindVar:
 		return operand{typ: o.typ, vr: true, obj: o}
 	case kindFunc:
-		if target && c.inFunc(o) {
-			return operand{typ: o.typ, fn: true, obj: o}
-		}
 		if o.predef != "" && len(o.params) == 0 {
 			return operand{typ: c.predefFunc(o.predef, nil), obj: o}
 		}
@@ -190,6 +187,18 @@ func (c *checker) name(ident string, target bool) operand {
 	}
 }
 
+// target is the left side of an assignment. Only there the name of a function
+// denotes its result.
+func (c *checker) target(e ast.Expr) operand {
+	if n, ok := e.(*ast.Name); ok {
+		if o := c.lookup(n.Ident); o != nil && c.inFunc(o) {
+			c.raw[e] = operand{typ: o.typ, fn: true, obj: o}
+			return c.raw[e]
+		}
+	}
+	return c.operand(e)
+}
+
 func (c *checker) inFunc(o *obj) bool {
 	for _, f := range c.fns {
 		if f == o {
@@ -200,7 +209,7 @@ func (c *checker) inFunc(o *obj) bool {
 }
 
 func (c *checker) indexed(base ast.Expr, indexes []ast.Expr) operand {
-	b := c.operand(base, true)
+	b := c.operand(base)
 	t := b.typ
 	vr := b.vr
 	// An index denotes a component of an array variable. A string constant

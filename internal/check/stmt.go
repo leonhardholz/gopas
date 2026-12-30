@@ -126,7 +126,7 @@ func (c *checker) condition(e ast.Expr) {
 }
 
 func (c *checker) assign(left, right ast.Expr) {
-	dst := c.operand(left, true)
+	dst := c.target(left)
 	src := c.expr(right)
 	if dst.obj != nil && c.controlled(dst.obj) {
 		c.errorf(ErrThreaten, dst.obj.name)
@@ -236,7 +236,7 @@ func varInBlock(o *obj, s *scope) bool {
 
 func (c *checker) withStmt(s *ast.With) {
 	for _, rec := range s.Recs {
-		op := c.operand(rec, true)
+		op := c.operand(rec)
 		if isInvalid(op.typ) {
 			c.pushWith(nil, rec)
 			continue
@@ -287,7 +287,7 @@ func (c *checker) read(s *ast.Read) {
 	var file operand
 	hasFile := false
 	if len(vars) > 0 {
-		first := c.operand(vars[0], true)
+		first := c.operand(vars[0])
 		if isFile(first.typ) && first.vr {
 			file = first
 			hasFile = true
@@ -311,7 +311,7 @@ func (c *checker) read(s *ast.Read) {
 			return
 		}
 		for _, v := range vars {
-			op := c.operand(v, true)
+			op := c.operand(v)
 			c.threatObj(op.obj)
 			if !op.vr && !isInvalid(op.typ) {
 				c.errorf(ErrReadVar)
@@ -333,7 +333,7 @@ func (c *checker) read(s *ast.Read) {
 		return
 	}
 	for _, v := range vars {
-		op := c.operand(v, true)
+		op := c.operand(v)
 		c.threatObj(op.obj)
 		if !op.vr && !isInvalid(op.typ) {
 			c.errorf(ErrReadVar)
@@ -374,7 +374,7 @@ func (c *checker) write(s *ast.Write) {
 	var file operand
 	hasFile := false
 	if len(args) > 0 && args[0].Width == nil && args[0].Frac == nil {
-		first := c.operand(args[0].Value, true)
+		first := c.operand(args[0].Value)
 		if isFile(first.typ) && first.vr {
 			file = first
 			hasFile = true
@@ -503,7 +503,7 @@ func (c *checker) match(params []*parm, args []ast.Expr) {
 				c.confActual(p, args[i], true, groups)
 				continue
 			}
-			op := c.operand(args[i], true)
+			op := c.operand(args[i])
 			c.threatObj(op.obj)
 			if !op.vr && !isInvalid(op.typ) {
 				c.errorf(ErrVarParam)
@@ -547,7 +547,7 @@ type confGroup struct {
 func (c *checker) confActual(p *parm, arg ast.Expr, byRef bool, groups map[*confSection]confGroup) {
 	var op operand
 	if byRef {
-		op = c.operand(arg, true)
+		op = c.operand(arg)
 		c.threatObj(op.obj)
 		if !op.vr && !isInvalid(op.typ) {
 			c.errorf(ErrVarParam)
@@ -924,7 +924,7 @@ func (c *checker) fileArg(args []ast.Expr, textOnly bool) {
 		c.errorf(ErrArgCount)
 		return
 	}
-	op := c.operand(args[0], true)
+	op := c.operand(args[0])
 	if !op.vr || !isFile(op.typ) {
 		c.errorf(ErrNeedFile)
 		return
@@ -1004,7 +1004,7 @@ func packSpan(unpacked, packed *arrayType, start int64) bool {
 }
 
 func (c *checker) transferArray(name string, e ast.Expr, packed, dest bool) *arrayType {
-	op := c.operand(e, true)
+	op := c.operand(e)
 	if dest {
 		c.threatObj(op.obj)
 	}
@@ -1036,7 +1036,7 @@ func (c *checker) newDispose(name string, args []ast.Expr) {
 		c.errorf(ErrNeedPtr, name)
 		return
 	}
-	op := c.operand(args[0], true)
+	op := c.operand(args[0])
 	c.threatObj(op.obj)
 	_, isPtr := op.typ.(*pointerType)
 	if !op.vr && !isInvalid(op.typ) && !(name == "dispose" && isPtr) {

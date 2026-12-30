@@ -1622,6 +1622,21 @@ begin n := 0; len; a; n := 4; len; writeln('no'); 9: end.
 	}
 }
 
+func TestDisposeOwnCall(t *testing.T) {
+	for want, src := range map[string]string{
+		"3\n": `program p(output);
+type q = ^integer;
+var g: integer; w: q;
+function f: q; var x: q; begin g := g + 1; new(x); f := x; if g < 3 then dispose(f) end;
+begin g := 0; w := f; writeln(g:1) end.
+`,
+	} {
+		if got := runGenerated(t, src); got != want {
+			t.Errorf("got %q, want %q\n%s", got, want, src)
+		}
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
