@@ -2073,10 +2073,20 @@ func (g *gen) write(s *ast.Write) {
 	}
 }
 
+// width is a field width or a number of digits. It is an error if it is less
+// than 1: ISO 7185, 6.9.3.1.
+func (g *gen) width(e ast.Expr) string {
+	if v := g.op(e).val; !g.opt.Range || v != nil && v.known && v.n >= 1 {
+		return g.asIntExpr(e)
+	}
+	g.use(runtime.PartBase)
+	return "rtWidth(" + g.asIntExpr(e) + ")"
+}
+
 func (g *gen) writeArg(file string, a ast.WriteArg) {
 	w := "-1"
 	if a.Width != nil {
-		w = g.asIntExpr(a.Width)
+		w = g.width(a.Width)
 	}
 	t := g.op(a.Value).typ
 	switch {
@@ -2085,7 +2095,7 @@ func (g *gen) writeArg(file string, a ast.WriteArg) {
 	case host(t) == realType:
 		f := "-1"
 		if a.Frac != nil {
-			f = g.asIntExpr(a.Frac)
+			f = g.width(a.Frac)
 		}
 		g.line("%s.WriteReal(%s, %s, %s)", file, g.asReal(a.Value), w, f)
 	case host(t) == booleanType:

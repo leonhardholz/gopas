@@ -147,6 +147,14 @@ func Disposed[T any](p *T) *T {
 	return nil
 }
 
+// Width returns n, the width of a field or the number of digits in it.
+func Width(n int) int {
+	if n < 1 {
+		panic("the width in write is less than 1")
+	}
+	return n
+}
+
 // And is a and b. A call evaluates both, unlike && in Go.
 func And(a, b bool) bool { return a && b }
 

@@ -1509,6 +1509,19 @@ end.
 	}
 }
 
+func TestWidthBelowOne(t *testing.T) {
+	src := "program p(output); const n = 0; var i: integer; begin i := 0; writeln(1:i + 1, 2.5:4:1); writeln(%s) end."
+	for _, arg := range []string{"1:0", "1:n", "'a':i", "1.5:5:0", "true:i - 1", "1.5:i", "'abc':-3"} {
+		src := fmt.Sprintf(src, arg)
+		if _, err := runOutput(t, src, &Options{Range: true}); err == nil || !strings.Contains(err.Error(), "1 2.5\nruntime error: the width in write is less than 1\n") {
+			t.Errorf("%s: %v", arg, err)
+		}
+	}
+	if got := runGenerated(t, fmt.Sprintf(src, "12:0, 1:3")); got != "1 2.5\n12  1\n" {
+		t.Errorf("got %q", got)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
