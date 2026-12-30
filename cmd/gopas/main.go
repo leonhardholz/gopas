@@ -131,6 +131,7 @@ var pigeonErr = regexp.MustCompile(`^.*:(\d+):(\d+) \(\d+\): (?:rule \S+: )?(.*)
 func formatParse(path string, src []byte, err error) string {
 	var b strings.Builder
 	n := 0
+	lines := strings.Split(string(src), "\n")
 	for _, line := range strings.Split(err.Error(), "\n") {
 		m := pigeonErr.FindStringSubmatch(line)
 		if m == nil {
@@ -145,7 +146,7 @@ func formatParse(path string, src []byte, err error) string {
 		if n > 0 {
 			b.WriteByte('\n')
 		}
-		b.WriteString(formatAt(path, ln, col, msg, src))
+		b.WriteString(formatAt(path, ln, col, msg, lines))
 		n++
 	}
 	if n == 0 {
@@ -156,6 +157,7 @@ func formatParse(path string, src []byte, err error) string {
 
 func formatErrs(path string, src []byte, errs []check.Error) string {
 	var b strings.Builder
+	lines := strings.Split(string(src), "\n")
 	for i, e := range errs {
 		if i > 0 {
 			b.WriteByte('\n')
@@ -168,16 +170,15 @@ func formatErrs(path string, src []byte, errs []check.Error) string {
 			fmt.Fprintf(&b, "%s: %s", path, msg)
 			continue
 		}
-		b.WriteString(formatAt(path, e.Line, e.Col, msg, src))
+		b.WriteString(formatAt(path, e.Line, e.Col, msg, lines))
 	}
 	return b.String()
 }
 
-func formatAt(path string, line, col int, msg string, src []byte) string {
-	line, col = afterBreak(line, col, src)
+func formatAt(path string, line, col int, msg string, lines []string) string {
+	line, col = afterBreak(line, col, lines)
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s:%d:%d: %s", path, line, col, msg)
-	lines := strings.Split(string(src), "\n")
 	if line < 1 || line > len(lines) {
 		return b.String()
 	}
@@ -192,8 +193,7 @@ func formatAt(path string, line, col int, msg string, src []byte) string {
 // afterBreak moves a failure that sits on a line break back onto the last
 // character of the line that ended. Pigeon reports that spot as column 0 of
 // the next line, or as column 1 of an empty line.
-func afterBreak(line, col int, src []byte) (int, int) {
-	lines := strings.Split(string(src), "\n")
+func afterBreak(line, col int, lines []string) (int, int) {
 	if line < 1 {
 		return 1, 1
 	}
