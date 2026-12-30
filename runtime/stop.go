@@ -5,8 +5,8 @@ import (
 	"strings"
 )
 
-// Stop reports a run-time error in one line and ends the program with the
-// exit status of a Go panic. main defers it before anything else, so the
+// Stop reports a run-time error in one line and ends the program with exit
+// status 2. main defers it before anything else, so the
 // output and the files are complete by then.
 func Stop() {
 	v := recover()

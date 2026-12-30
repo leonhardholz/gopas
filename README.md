@@ -58,7 +58,7 @@ func area(s *shape) float64 {
 
 The [online copy of the standard](https://www.cs.utexas.edu/users/novak/iso7185.pdf) cannot be part of this repository because of its copyright. Section numbers such as 6.9.3.4 in comments and commit messages refer to it.
 
-It covers the whole language at Level 0 and Level 1: nested procedures, non-local `goto`, variant records, sets, file buffers and conformant arrays. It is tested against the complete Pascal Validation Suite, version 5.7.
+It covers the language at Level 0 and Level 1, with the exceptions in [COMPLIANCE.md](COMPLIANCE.md): nested procedures, non-local `goto`, variant records, sets, file buffers and conformant arrays. It is tested against the complete Pascal Validation Suite, version 5.7.
 
 ## Try it
 

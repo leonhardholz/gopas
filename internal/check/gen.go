@@ -18,9 +18,8 @@ import (
 // The defaults match Turbo Pascal: short-circuit boolean operators,
 // wrap on overflow, and no range checks. Division by zero always panics.
 // Range checks cover subrange stores, set members, for-statement bounds,
-// chr, succ, pred, case labels, and pack and unpack.
-// An index outside a Go array still panics, because a Go array cannot
-// turn that check off without leaving the array's bounds.
+// chr, succ, pred, case labels, widths in write, and the bounds of
+// conformant arrays. An index outside an array always panics.
 type Options struct {
 	CompleteBool bool
 	Overflow     bool
