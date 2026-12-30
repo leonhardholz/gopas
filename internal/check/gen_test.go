@@ -85,7 +85,7 @@ end.
 	if len(errs) > 0 {
 		t.Fatal(errs, got)
 	}
-	if !strings.Contains(got, "_ = frp()") {
+	if !strings.Contains(got, "rtDisposed(frp())") {
 		t.Fatalf("dispose of an expression missing from\n%s", got)
 	}
 }
@@ -100,7 +100,7 @@ func TestISO7185PAT(t *testing.T) {
 	if len(errs) > 0 {
 		t.Fatal(errs)
 	}
-	if !strings.Contains(src, "_ = frp()") {
+	if !strings.Contains(src, "rtDisposed(frp())") {
 		t.Fatal("dispose(frp) was not translated")
 	}
 	dir := t.TempDir()
@@ -1481,6 +1481,29 @@ begin for i := 1 to 4 do a[i] := i; pack(a, 3, z); writeln(z[2]:1); i := 4; %s e
 `
 	for _, body := range []string{"pack(a, i, z)", "unpack(z, a, i)", "pack(a, i - 4, z)"} {
 		if _, err := runOutput(t, fmt.Sprintf(src, body), nil); err == nil || !strings.Contains(err.Error(), "4\nruntime error: index out of range\n") {
+			t.Errorf("%s: %v", body, err)
+		}
+	}
+}
+
+func TestDisposeNil(t *testing.T) {
+	src := `program p(output);
+type q = ^integer;
+var a: q; b: array [1..2] of q; r: record p: q end; i: integer;
+procedure s(var x: q; y: q); begin dispose(x); dispose(y) end;
+function next: integer; begin i := i + 1; next := i end;
+function none: q; begin none := nil end;
+begin
+  i := 0; new(a); new(b[1]); new(b[2]); new(r.p);
+  dispose(b[next]); with r do dispose(p); s(a, a);
+  writeln(i:1, a = nil, b[1] = nil, b[2] = nil, r.p = nil);
+  %s
+end.
+`
+	for _, body := range []string{"dispose(a)", "dispose(b[1])", "dispose(none)", "new(a); with a^ do ; dispose(a); dispose(a)"} {
+		src := strings.Replace(src, "^integer", "^e; e = record end", 1)
+		_, err := runOutput(t, fmt.Sprintf(src, body), nil)
+		if err == nil || !strings.Contains(err.Error(), "1 TRUE TRUEFALSE TRUE\nruntime error: dispose: the pointer is nil or undefined\n") {
 			t.Errorf("%s: %v", body, err)
 		}
 	}

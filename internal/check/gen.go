@@ -1846,14 +1846,22 @@ func (g *gen) predefStmt(name string, args []ast.Expr) {
 		if len(args) < 1 {
 			return
 		}
+		g.use(runtime.PartBase)
 		op := g.op(args[0])
 		refs := g.withRefs(op.typ)
 		if len(refs) == 0 {
 			if op.vr {
-				g.line("%s = nil", g.storeTarget(args[0]))
+				v := g.lvalue(args[0])
+				if _, ok := unparen(args[0]).(*ast.Name); !ok {
+					// The variable is accessed once.
+					p := g.fresh()
+					g.line("%s := &(%s)", p, v)
+					v = "*" + p
+				}
+				g.line("%s = rtDisposed(%s)", v, v)
 			} else {
 				// The pointer is a temporary. Nothing remains to clear.
-				g.line("_ = %s", g.value(args[0]))
+				g.line("rtDisposed(%s)", g.value(args[0]))
 			}
 			return
 		}
@@ -1875,7 +1883,7 @@ func (g *gen) predefStmt(name string, args []ast.Expr) {
 		g.ind--
 		g.line("}")
 		if op.vr {
-			g.line("%s = nil", v)
+			g.line("%s = rtDisposed(%s)", v, v)
 		}
 	case "pack":
 		if len(args) != 3 {

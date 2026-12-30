@@ -139,6 +139,14 @@ func Unpack[T any](src, dst []T, start int) {
 	copy(dst[start:], src)
 }
 
+// Disposed returns the value of a pointer variable after dispose.
+func Disposed[T any](p *T) *T {
+	if p == nil {
+		panic("dispose: the pointer is nil or undefined")
+	}
+	return nil
+}
+
 // And is a and b. A call evaluates both, unlike && in Go.
 func And(a, b bool) bool { return a && b }
 
