@@ -160,7 +160,7 @@ func (c *checker) name(ident string, target bool) operand {
 	if o.blocked {
 		return operand{typ: invalid, obj: o}
 	}
-	if o.kind == kindVar && (o.name == "input" || o.name == "output") {
+	if o.standard {
 		if o.name == "input" {
 			c.usedInput = true
 		} else {

@@ -53,6 +53,7 @@ type obj struct {
 	done     bool
 	param    bool
 	fromVar  bool
+	standard bool // input or output as a program parameter
 	byRef    bool
 	block    *scope
 	at       any // declaration, when a later check must point back at it
@@ -212,11 +213,11 @@ func (c *checker) run(p *ast.Program) {
 		seen[name] = true
 		if name == "input" {
 			c.hasInput = true
-			c.insert(&obj{name: name, kind: kindVar, typ: textFile, fromVar: false, block: c.scope})
+			c.insert(&obj{name: name, kind: kindVar, typ: textFile, standard: true, block: c.scope})
 		}
 		if name == "output" {
 			c.hasOutput = true
-			c.insert(&obj{name: name, kind: kindVar, typ: textFile, fromVar: false, block: c.scope})
+			c.insert(&obj{name: name, kind: kindVar, typ: textFile, standard: true, block: c.scope})
 		}
 	}
 	c.block(&p.Block)

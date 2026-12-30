@@ -1337,6 +1337,40 @@ end.
 	}
 }
 
+// input and output are free names when they are not program parameters, and in
+// a routine: ISO 7185, 6.2.2.10.
+func TestOwnInputOutput(t *testing.T) {
+	for src, want := range map[string]string{
+		`program p(output);
+var input: integer;
+procedure s; begin input := input + 1 end;
+begin input := 1; s; writeln(input:1) end.`: "2\n",
+		`program p(output);
+const input = 4;
+var x: integer;
+procedure s; var input: integer; begin input := 2; x := input end;
+begin s; writeln(x + input:1) end.`: "6\n",
+		`program p(input, output);
+var c: char;
+procedure s;
+var input, output: integer;
+begin input := 2; output := 3; read(c); writeln(c, input + output:1) end;
+begin s; read(input, c); writeln(output, c) end.`: "z5\ny\n",
+	} {
+		if got := runGeneratedInput(t, src, "zy\n"); got != want {
+			t.Errorf("got %q, want %q\n%s", got, want, src)
+		}
+	}
+	// Without output there is nothing to write to, whatever its name.
+	src := `program p;
+var output: integer;
+procedure s; begin output := 1 end;
+begin s end.`
+	if got := runGenerated(t, src); got != "" {
+		t.Errorf("got %q", got)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
