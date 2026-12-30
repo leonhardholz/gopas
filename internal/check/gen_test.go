@@ -43,7 +43,7 @@ func TestRuntimeImports(t *testing.T) {
 			name:    "file",
 			src:     "program f(output); var g: file of integer; begin rewrite(g); write(g, 1) end.",
 			has:     []string{`"encoding/binary"`, `"unsafe"`},
-			missing: []string{`"math"`, `"encoding/gob"`},
+			missing: []string{`"encoding/gob"`},
 		},
 	}
 	for _, tt := range cases {

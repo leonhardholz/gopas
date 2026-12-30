@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/binary"
 	"io"
+	"math"
 	"reflect"
 	"strconv"
 	"unsafe"
@@ -130,93 +131,55 @@ func structField(v reflect.Value, i int) reflect.Value {
 	return reflect.NewAt(f.Type, p).Elem()
 }
 
+// size is the number of bytes of v in a file. A character is one byte, as in
+// the files of other programs. A number takes eight bytes on every machine.
+func size(v reflect.Value) int {
+	if k := v.Kind(); k == reflect.Uint8 || k == reflect.Bool {
+		return 1
+	}
+	return 8
+}
+
 func writeVal(w io.Writer, v reflect.Value) error {
-	switch v.Kind() {
-	case reflect.Uint8:
-		// A character is one byte, as in the files of other programs.
-		_, err := w.Write([]byte{byte(v.Uint())})
-		return err
-	case reflect.Bool:
-		b := byte(0)
-		if v.Bool() {
-			b = 1
-		}
-		_, err := w.Write([]byte{b})
-		return err
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return binary.Write(w, binary.LittleEndian, v.Int())
-	case reflect.Uint, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		return binary.Write(w, binary.LittleEndian, v.Uint())
-	case reflect.Float32, reflect.Float64:
-		return binary.Write(w, binary.LittleEndian, v.Float())
-	case reflect.Array:
+	var n uint64
+	switch k := v.Kind(); {
+	case k == reflect.Array:
 		for i := 0; i < v.Len(); i++ {
 			if err := writeVal(w, v.Index(i)); err != nil {
 				return err
 			}
 		}
 		return nil
-	case reflect.Struct:
+	case k == reflect.Struct:
 		for i := 0; i < v.NumField(); i++ {
 			if err := writeVal(w, structField(v, i)); err != nil {
 				return err
 			}
 		}
 		return nil
-	case reflect.Pointer:
+	case k == reflect.Bool:
+		if v.Bool() {
+			n = 1
+		}
+	case k == reflect.Float64:
+		n = math.Float64bits(v.Float())
+	case k == reflect.Pointer:
 		// A pointer component is the identifying value, not a copy of the
 		// variable it denotes. The same address is restored on read.
-		var addr uint64
-		if !v.IsNil() {
-			addr = uint64(v.Pointer())
-		}
-		return binary.Write(w, binary.LittleEndian, addr)
+		n = uint64(v.Pointer())
+	case v.CanInt():
+		n = uint64(v.Int())
 	default:
-		panic("cannot store " + v.Kind().String())
+		n = v.Uint()
 	}
+	var b [8]byte
+	binary.LittleEndian.PutUint64(b[:], n)
+	_, err := w.Write(b[:size(v)])
+	return err
 }
 
 func readVal(r io.Reader, v reflect.Value) error {
 	switch v.Kind() {
-	case reflect.Uint8:
-		var b [1]byte
-		if _, err := io.ReadFull(r, b[:]); err != nil {
-			return err
-		}
-		v.SetUint(uint64(b[0]))
-		return nil
-	case reflect.Bool:
-		var b [1]byte
-		if _, err := io.ReadFull(r, b[:]); err != nil {
-			return err
-		}
-		v.SetBool(b[0] != 0)
-		return nil
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		var n int64
-		if err := binary.Read(r, binary.LittleEndian, &n); err != nil {
-			return err
-		}
-		if v.OverflowInt(n) {
-			// The file can come from a machine with larger integers.
-			panic(strconv.FormatInt(n, 10) + " in the file is too large for an integer")
-		}
-		v.SetInt(n)
-		return nil
-	case reflect.Uint, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		var n uint64
-		if err := binary.Read(r, binary.LittleEndian, &n); err != nil {
-			return err
-		}
-		v.SetUint(n)
-		return nil
-	case reflect.Float32, reflect.Float64:
-		var n float64
-		if err := binary.Read(r, binary.LittleEndian, &n); err != nil {
-			return err
-		}
-		v.SetFloat(n)
-		return nil
 	case reflect.Array:
 		for i := 0; i < v.Len(); i++ {
 			if err := readVal(r, v.Index(i)); err != nil {
@@ -231,22 +194,31 @@ func readVal(r io.Reader, v reflect.Value) error {
 			}
 		}
 		return nil
-	case reflect.Pointer:
-		var addr uint64
-		if err := binary.Read(r, binary.LittleEndian, &addr); err != nil {
-			return err
-		}
-		if addr == 0 {
-			v.SetZero()
-			return nil
-		}
+	}
+	var b [8]byte
+	if _, err := io.ReadFull(r, b[:size(v)]); err != nil {
+		return err
+	}
+	n := binary.LittleEndian.Uint64(b[:])
+	switch k := v.Kind(); {
+	case k == reflect.Bool:
+		v.SetBool(n != 0)
+	case k == reflect.Float64:
+		v.SetFloat(math.Float64frombits(n))
+	case k == reflect.Pointer:
 		// The address was stored as an integer. Copy it into a pointer
 		// word; a uintptr-to-Pointer conversion is not a valid restore.
 		var p unsafe.Pointer
-		*(*uintptr)(unsafe.Pointer(&p)) = uintptr(addr)
+		*(*uintptr)(unsafe.Pointer(&p)) = uintptr(n)
 		v.Set(reflect.NewAt(v.Type().Elem(), p))
-		return nil
+	case v.CanInt():
+		if v.OverflowInt(int64(n)) {
+			// The file can come from a machine with larger integers.
+			panic(strconv.FormatInt(int64(n), 10) + " in the file is too large for an integer")
+		}
+		v.SetInt(int64(n))
 	default:
-		panic("cannot store " + v.Kind().String())
+		v.SetUint(n)
 	}
+	return nil
 }

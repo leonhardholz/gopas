@@ -44,7 +44,7 @@ func TestBundleParts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(files, "encoding/binary") || strings.Contains(files, "\"math\"") || strings.Contains(files, "encoding/gob") {
+	if !strings.Contains(files, "encoding/binary") || strings.Contains(files, "encoding/gob") {
 		t.Fatal("typed-file runtime has the wrong imports")
 	}
 	real, err := Bundle(prog, PartReal)
