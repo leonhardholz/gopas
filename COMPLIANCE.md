@@ -47,7 +47,7 @@ With `-overflow`:
 | --- | --- |
 | The result of an integer operation or of `sqr` is too large | D.32, D.47 |
 
-Without the option, the program continues: a value is stored as it is, `chr` keeps the lowest eight bits, a `case` statement without the label does nothing, a number with a width of 0 is written without spaces, a character, a boolean or a string with a width of 0 is not written, and an integer wraps around.
+Without the option, the program continues: a value is stored as it is, `chr` keeps the lowest eight bits, a `case` statement without the label does nothing, a number with a width of 0 is written without spaces, a negative width means the default width, a negative number of digits means the floating-point form, a character, a boolean or a string with a width of 0 is not written, and an integer wraps around.
 
 ### Errors that are not reported
 
