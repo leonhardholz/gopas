@@ -734,7 +734,8 @@ func packedCarrier(t Type) bool {
 }
 
 // forbidComponent rejects a variable parameter that is a tag field or a
-// component of a packed variable. A file or a pointer still has its own
+// component of a packed variable: ISO 7185, 6.6.3.3. An unpacked variable that
+// is a component of a packed one is not packed itself: 6.4.3.1. A file or a pointer still has its own
 // identity inside a packed structure; new and reset receive those in the
 // ISO acceptance test.
 func (c *checker) forbidComponent(e ast.Expr) {
@@ -771,7 +772,6 @@ func (c *checker) forbidComponent(e ast.Expr) {
 				break
 			}
 		}
-		c.forbidComponent(e.Base)
 	case *ast.Indexed:
 		if base, ok := c.raw[e.Base]; ok {
 			if a, ok := base.typ.(*arrayType); ok && a.packed && !packedCarrier(a.elem) {
@@ -779,7 +779,6 @@ func (c *checker) forbidComponent(e ast.Expr) {
 				return
 			}
 		}
-		c.forbidComponent(e.Base)
 	}
 }
 

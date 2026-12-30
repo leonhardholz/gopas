@@ -1417,6 +1417,21 @@ end.
 	}
 }
 
+// Only the variable that directly contains the component must not be packed.
+func TestUnpackedInPacked(t *testing.T) {
+	src := `program p(output);
+type r = record x: integer end;
+var a: packed array [1..2] of r;
+  b: packed record c: array [1..2] of integer end;
+procedure s(var n: integer);
+begin n := 3 end;
+begin s(a[1].x); s(b.c[2]); with a[2] do s(x); writeln(a[1].x + a[2].x + b.c[2]:1) end.
+`
+	if got := runGenerated(t, src); got != "9\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
