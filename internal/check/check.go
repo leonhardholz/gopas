@@ -148,6 +148,7 @@ type pendingGoto struct {
 
 type checker struct {
 	errs       []Error
+	reported   map[Error]bool
 	scope      *scope
 	prog       *scope // the block of the program
 	seq        *seq
@@ -185,13 +186,14 @@ type recFields struct {
 
 func newChecker() *checker {
 	return &checker{
-		waiting: map[string][]*pointerType{},
-		raw:     map[ast.Expr]operand{},
-		typeOf:  map[ast.Type]Type{},
-		callOf:  map[any]*obj{},
-		sigOf:   map[*ast.Routine]*obj{},
-		bodyOf:  map[*ast.Routine]bool{},
-		forOf:   map[*ast.For]*obj{},
+		reported: map[Error]bool{},
+		waiting:  map[string][]*pointerType{},
+		raw:      map[ast.Expr]operand{},
+		typeOf:   map[ast.Type]Type{},
+		callOf:   map[any]*obj{},
+		sigOf:    map[*ast.Routine]*obj{},
+		bodyOf:   map[*ast.Routine]bool{},
+		forOf:    map[*ast.For]*obj{},
 	}
 }
 
@@ -261,9 +263,10 @@ func fileAt(p *ast.Program, i int) any {
 
 func (c *checker) errorf(code Code, args ...any) {
 	err := Error{Code: code, Line: c.line, Col: c.col, Msg: code.format(args...)}
-	if n := len(c.errs); n > 0 && c.errs[n-1] == err {
-		return
+	if c.reported[err] {
+		return // An expression can be checked twice.
 	}
+	c.reported[err] = true
 	c.errs = append(c.errs, err)
 }
 

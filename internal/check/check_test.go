@@ -793,6 +793,13 @@ func TestIntegerTooLarge(t *testing.T) {
 	}
 }
 
+func TestErrorOnce(t *testing.T) {
+	errs := Check(parseSource(t, "program p(output); begin write(x + y) end."))
+	if len(errs) != 2 {
+		t.Errorf("got %v", errs)
+	}
+}
+
 func parseSource(t *testing.T, src string) *ast.Program {
 	t.Helper()
 	got, err := syntax.Parse("", []byte(src))
