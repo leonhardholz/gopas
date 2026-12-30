@@ -199,7 +199,7 @@ func readVal(r io.Reader, v reflect.Value) error {
 		}
 		if v.OverflowInt(n) {
 			// The file can come from a machine with larger integers.
-			panic(strconv.FormatInt(n, 10) + " in the file is not in -maxint..maxint")
+			panic(strconv.FormatInt(n, 10) + " in the file is too large for an integer")
 		}
 		v.SetInt(n)
 		return nil

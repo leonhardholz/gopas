@@ -394,7 +394,7 @@ func TestReadIntegerTooLarge(t *testing.T) {
 		t.Errorf("got %d", r.Buf)
 	}
 	defer func() {
-		if v := recover(); v != "4294967303 in the file is not in -maxint..maxint" {
+		if v := recover(); v != "4294967303 in the file is too large for an integer" {
 			t.Errorf("got %v", v)
 		}
 	}()
@@ -616,7 +616,11 @@ func TestReadNumbers(t *testing.T) {
 		{in: "+ 5", want: `read: "+" is not an integer`},
 		{in: "-x1 2", want: `read: "-x1" is not an integer`},
 		{in: " \n", want: "read: end of file, but an integer is expected"},
-		{in: big + "0", want: "read: " + big + "0 is not in -maxint..maxint"},
+		{in: strconv.Itoa(-MaxInt-1) + " ", want: strconv.Itoa(-MaxInt - 1)},
+		{in: strconv.Itoa(-MaxInt - 1)[1:], want: "read: " + strconv.Itoa(-MaxInt - 1)[1:] + " is too large for an integer"},
+		{in: strconv.Itoa(-MaxInt-1) + "0", want: "read: " + strconv.Itoa(-MaxInt-1) + "0 is too large for an integer"},
+		{in: "-0", want: "0"},
+		{in: big + "0", want: "read: " + big + "0 is too large for an integer"},
 		{in: "-1e+3", want: "-1000", real: true},
 		{in: ".5", want: "0.5", real: true},
 		{in: "1.\n", want: "1", real: true},

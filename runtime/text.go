@@ -526,17 +526,18 @@ func (t *Text) ReadChar() byte {
 
 // ReadInt reads an integer, skipping leading spaces and line breaks.
 func (t *Text) ReadInt() int {
-	const most = int(^uint(0) >> 1)
+	const least = -int(^uint(0)>>1) - 1
 	t.skipBlank()
 	sign := t.sign(nil)
 	n, found := 0, false
 	for t.prepare(); !t.eof && t.buf >= '0' && t.buf <= '9'; t.prepare() {
 		d := int(t.buf - '0')
-		if n > most/10 || n*10 > most-d {
-			b := t.digits(strconv.AppendInt(sign, int64(n), 10))
-			panic("read: " + string(b) + " is not in -maxint..maxint")
+		// n is negative here, because least has no positive counterpart.
+		if n < least/10 || n*10 < least+d {
+			b := t.digits(append(sign, strconv.FormatInt(int64(n), 10)[1:]...))
+			panic("read: " + string(b) + " is too large for an integer")
 		}
-		n = n*10 + d
+		n = n*10 - d
 		found = true
 		t.advance()
 	}
@@ -544,9 +545,12 @@ func (t *Text) ReadInt() int {
 		t.badNumber(sign, "an integer")
 	}
 	if len(sign) > 0 && sign[0] == '-' {
-		return -n
+		return n
 	}
-	return n
+	if n == least {
+		panic("read: " + strconv.FormatInt(int64(n), 10)[1:] + " is too large for an integer")
+	}
+	return -n
 }
 
 // ReadReal reads a real, skipping leading spaces and line breaks.
