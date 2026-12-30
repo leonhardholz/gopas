@@ -800,6 +800,19 @@ func TestErrorOnce(t *testing.T) {
 	}
 }
 
+func TestArrayTooLarge(t *testing.T) {
+	for _, typ := range []string{
+		"array[integer] of char",
+		"record a: array[integer] of char end",
+		"array[1..100000, 1..100000, 1..100000, 1..100000] of char",
+	} {
+		errs := Check(parseSource(t, "program p; type t = "+typ+"; begin end."))
+		if len(errs) != 1 || errs[0].Code != ErrArraySize || errs[0].Line == 0 {
+			t.Errorf("%s: got %v", typ, errs)
+		}
+	}
+}
+
 func parseSource(t *testing.T, src string) *ast.Program {
 	t.Helper()
 	got, err := syntax.Parse("", []byte(src))

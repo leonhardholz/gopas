@@ -2,6 +2,7 @@ package check
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 
@@ -917,12 +918,26 @@ func (c *checker) arrayType(packed bool, index []ast.Type, elem ast.Type) Type {
 		c.errorf(ErrIndexOrdinal)
 		return invalid
 	}
-	if lo, hi, ok := ordinalSpan(idx); ok && lo <= hi {
-		if _, fit := fitLen(lo, hi); !fit {
-			c.errorf(ErrArraySize)
-		}
+	a := &arrayType{packed: packed, index: idx, elem: inner}
+	if components(a) >= math.MaxInt {
+		c.errorf(ErrArraySize)
+		return invalid
 	}
-	return &arrayType{packed: packed, index: idx, elem: inner}
+	return a
+}
+
+// components is about the number of components of t, also counting those of
+// components that are arrays.
+func components(t Type) float64 {
+	a, ok := t.(*arrayType)
+	if !ok {
+		return 1
+	}
+	if a.index == integerType {
+		return math.Inf(1)
+	}
+	lo, hi, _ := ordinalSpan(a.index)
+	return (float64(hi) - float64(lo) + 1) * components(a.elem)
 }
 
 func (c *checker) recordType(r *ast.Record) Type {
