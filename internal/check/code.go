@@ -332,7 +332,7 @@ func Syntax(detail string) (Code, string) {
 func expectedList(raw string) string {
 	raw = strings.ReplaceAll(raw, " or ", ", ")
 	var keep []string
-	for _, part := range strings.Split(raw, ",") {
+	for _, part := range strings.Split(raw, ", ") {
 		part = strings.TrimSpace(part)
 		if part == "" || part == "..." || skipExpected(part) {
 			continue
