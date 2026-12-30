@@ -1688,6 +1688,52 @@ begin a end.
 	}
 }
 
+// A goto to a label of the program leaves routines that are Go functions.
+func TestGotoProgramLabel(t *testing.T) {
+	src := `program p(output);
+label 1, 2, 9;
+var n: integer;
+procedure leave(k: integer);
+  label 1;
+begin
+  if k = 1 then goto 1;
+  if k = 2 then goto 2;
+  goto 9;
+1: writeln('own 1')
+end;
+procedure a(d: integer);
+  var f: text; v: integer;
+  procedure b;
+    procedure leave; begin v := v + 1; if n = 2 then goto 1; writeln('no jump', v:3) end;
+  begin leave end;
+begin
+  rewrite(f); writeln(f, 'x'); v := d;
+  if d > 0 then a(d - 1) else b
+end;
+begin
+  n := 0;
+1: n := n + 1; writeln('n =', n:2);
+  if n < 5 then begin
+    a(3);
+    if n = 1 then goto 1;
+    leave(1);
+    leave(2)
+  end;
+  writeln('skipped?');
+2: writeln('two', n:2);
+  if n < 4 then goto 1;
+  leave(3); writeln('never');
+9: writeln('end')
+end.
+`
+	if out, _ := Generate(parseSource(t, src), nil); !strings.Contains(out, "\nfunc leave(k int) {") {
+		t.Errorf("leave is not a Go function\n%s", out)
+	}
+	if got, want := runGenerated(t, src), "n = 1\nno jump  1\nn = 2\nn = 3\nno jump  1\nown 1\ntwo 3\nn = 4\nno jump  1\nown 1\ntwo 4\nend\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

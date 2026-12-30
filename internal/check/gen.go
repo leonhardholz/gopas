@@ -221,6 +221,9 @@ func (g *gen) program(p *ast.Program) {
 	}
 	locals := g.emitGlobals(p.Vars)
 	g.top = false
+	// The program block is active once, so its label counter can be a program
+	// variable. A routine with a goto to one of its labels stays a Go function.
+	frames := g.openFrames(&p.Block)
 	g.nameLifted(p.Routines)
 	g.emitLifted(p.Routines)
 	g.line("func main() {")
@@ -247,7 +250,7 @@ func (g *gen) program(p *ast.Program) {
 		g.track(o, name)
 	}
 	g.bindFiles(g.c.files)
-	g.finish(&p.Block, nil)
+	g.finish(&p.Block, nil, frames)
 	g.ind--
 	g.line("}")
 	if g.part&(runtime.PartText|runtime.PartFile) != 0 {
@@ -266,12 +269,11 @@ func (g *gen) block(b *ast.Block, result Type) {
 		g.goType(g.typ(d.Type))
 	}
 	g.emitVars(b.Vars)
-	g.finish(b, result)
+	g.finish(b, result, g.openFrames(b))
 }
 
-// finish writes the routines and the statements of b. result is the type of
-// the function that b belongs to, or nil.
-func (g *gen) finish(b *ast.Block, result Type) {
+// openFrames collects the labels of b and declares the label counter.
+func (g *gen) openFrames(b *ast.Block) []*labFrame {
 	frames := g.collectFrames(b.Body)
 	if len(frames) > 0 && labeled(b.Body) {
 		// Only labels of the block's own statement list can be reached
@@ -283,6 +285,12 @@ func (g *gen) finish(b *ast.Block, result Type) {
 		}
 	}
 	g.frames = append(g.frames, frames...)
+	return frames
+}
+
+// finish writes the routines and the statements of b. result is the type of
+// the function that b belongs to, or nil.
+func (g *gen) finish(b *ast.Block, result Type, frames []*labFrame) {
 	savedLabels, savedJumps := g.labels, g.jumps
 	g.labels, g.jumps = b.Labels, map[string]bool{}
 	eachGoto(b.Body, func(l string) { g.jumps[l] = true })
@@ -731,13 +739,18 @@ func (g *gen) scanExprs(list []ast.Expr, info *routInfo) {
 
 // closeForGoto keeps every routine out to the label's block as a closure,
 // so the generated function can store the target frame. The block that
-// declares the label stays a normal function.
+// declares the label stays a normal function. A label of the program needs no
+// closure.
 func (g *gen) closeForGoto(info *routInfo, label string) {
-	for cur := info; cur != nil; cur = cur.parent {
+	to := info.parent
+	for to != nil && !hasLabel(to.labels, label) {
+		to = to.parent
+	}
+	if to == nil {
+		return
+	}
+	for cur := info; cur != to; cur = cur.parent {
 		g.closure[cur.obj] = true
-		if cur.parent != nil && hasLabel(cur.parent.labels, label) {
-			return
-		}
 	}
 }
 
