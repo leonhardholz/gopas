@@ -507,7 +507,7 @@ func TestTruncTooLarge(t *testing.T) {
 	}
 	for _, f := range []string{"trunc(1e30)", "round(x)", "trunc(-x)"} {
 		src := "program p(output); var x: real; begin x := 9.3e18; writeln(" + f + ") end.\n"
-		if got, err := runOutput(t, src, nil); err == nil || !strings.Contains(err.Error(), "is not in -maxint..maxint") {
+		if got, err := runOutput(t, src, nil); err == nil || !strings.Contains(err.Error(), "is too large for an integer") {
 			t.Errorf("%s: got %q, %v", f, got, err)
 		}
 	}
@@ -711,7 +711,7 @@ func TestRuntimeErrorMessage(t *testing.T) {
 		"i := i div (i - 9)":   "division by zero",
 		"p := nil; p^ := 1":    "the pointer is nil or undefined",
 		"i := i mod (i - 9)":   "invalid modulus",
-		"writeln(trunc(1e30))": "1e+30 is not in -maxint..maxint",
+		"writeln(trunc(1e30))": "1e+30 is too large for an integer",
 		"q":                    "index out of range",
 	} {
 		src := `program t(output); label 1;

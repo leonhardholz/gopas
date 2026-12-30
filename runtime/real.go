@@ -13,9 +13,10 @@ func SqrReal(x float64) float64 { return x * x }
 
 // Trunc returns the integer part of x, toward zero.
 func Trunc(x float64) int {
+	// The integers reach from -limit to limit - 1.
 	const limit = 1 + float64(^uint(0)>>1)
-	if x > -limit && x < limit {
-		return int(x)
+	if n := math.Trunc(x); n >= -limit && n < limit {
+		return int(n)
 	}
 	return noInt(x)
 }
@@ -24,7 +25,7 @@ func Trunc(x float64) int {
 func Round(x float64) int { return Trunc(math.Round(x)) }
 
 func noInt(x float64) int {
-	panic(strconv.FormatFloat(x, 'g', -1, 64) + " is not in -maxint..maxint")
+	panic(strconv.FormatFloat(x, 'g', -1, 64) + " is too large for an integer")
 }
 
 // Sin, Cos, Exp, Ln, Sqrt, and Arctan are the required real functions.

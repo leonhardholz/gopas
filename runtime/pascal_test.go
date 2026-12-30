@@ -510,6 +510,38 @@ func TestReadRealEnd(t *testing.T) {
 	}
 }
 
+// The integers reach from -maxint - 1 to maxint. On a 64-bit machine a real
+// cannot hold maxint, which becomes 1 more.
+func TestTruncLimits(t *testing.T) {
+	min := float64(-MaxInt - 1)
+	ok := []float64{min, min + 0.4, -1.5, 0}
+	bad := []float64{-min, min * 1.001, math.Inf(1), math.Inf(-1), math.NaN()}
+	if strconv.IntSize == 32 {
+		ok = append(ok, min-0.4, -min-0.6)
+		bad = append(bad, min-1, -min+0.1)
+	}
+	for _, x := range ok {
+		if got, want := Trunc(x), math.Trunc(x); float64(got) != want {
+			t.Errorf("trunc(%v) is %d", x, got)
+		}
+		if got, want := Round(x), math.Round(x); float64(got) != want {
+			t.Errorf("round(%v) is %d", x, got)
+		}
+	}
+	for _, x := range bad {
+		for name, fn := range map[string]func(float64) int{"trunc": Trunc, "round": Round} {
+			func() {
+				defer func() {
+					if s, _ := recover().(string); !strings.Contains(s, "too large") {
+						t.Errorf("%s(%v) did not stop", name, x)
+					}
+				}()
+				fn(x)
+			}()
+		}
+	}
+}
+
 func TestPackCheck(t *testing.T) {
 	src, dst := []int{1, 2, 3, 4}, []int{0, 0}
 	Pack(dst, src, 2)
