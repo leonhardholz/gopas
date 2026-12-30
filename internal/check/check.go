@@ -149,6 +149,7 @@ type pendingGoto struct {
 type checker struct {
 	errs       []Error
 	scope      *scope
+	prog       *scope // the block of the program
 	seq        *seq
 	fns        []*obj
 	controls   []*obj
@@ -205,6 +206,7 @@ func Check(p *ast.Program) []Error {
 func (c *checker) run(p *ast.Program) {
 	c.scope = universe()
 	c.pushBlock()
+	c.prog = c.scope
 	seen := map[string]bool{}
 	for i, name := range p.Files {
 		at := fileAt(p, i)

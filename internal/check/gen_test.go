@@ -1561,6 +1561,67 @@ end.
 	}
 }
 
+// The same name can be declared again at every level.
+func TestNestedNames(t *testing.T) {
+	for want, src := range map[string]string{
+		"0\n1\n2\n3\n5\n3\n2\n1\n0\n": `program p(output);
+procedure f; begin writeln('0') end;
+procedure a;
+  procedure f; begin writeln('1') end;
+  procedure b;
+    procedure f; begin writeln('2') end;
+    procedure c;
+      procedure f; begin writeln('3') end;
+      procedure d;
+        var f: integer;
+        procedure e;
+        begin f := f + 1 end;
+      begin f := 4; e; writeln(f:1) end;
+    begin f; d; f end;
+  begin f; c; f end;
+begin f; b; f end;
+begin f; a; f end.
+`,
+		"1 0 8 2\n1 2\n5 102\n": `program p(output);
+procedure a;
+  var len, n: integer;
+  function red: integer; begin n := n + 1; red := 100 + n end;
+  procedure b;
+    type c = (green, red, len);
+    var x: c;
+    procedure d;
+      type c = (len, red);
+      var y: c; green: integer;
+      procedure e; begin green := green + 1; y := red; writeln(ord(y):1, ord(len):2, green:2, ord(x):2) end;
+    begin green := 7; e end;
+  begin n := n + 1; x := len; d; writeln(ord(red):1, ord(len):2) end;
+begin len := 5; n := 0; b; writeln(len:1, red:4) end;
+begin a end.
+`,
+		"len 0\nlen 1\nrune\n43\n3\nlen 0\n": `program p(output);
+label 9;
+var n: integer;
+procedure len; begin writeln('len 0'); if n > 3 then goto 9 end;
+procedure a;
+  var f: integer;
+  procedure len; begin writeln('len 1') end;
+  procedure b;
+    var len: integer;
+    procedure c;
+      function f: integer; begin f := 42 end;
+      procedure rune; begin writeln('rune') end;
+    begin len := len + f; rune end;
+  begin len := 1; c; writeln(len:1) end;
+begin f := 3; len; b; writeln(f:1) end;
+begin n := 0; len; a; n := 4; len; writeln('no'); 9: end.
+`,
+	} {
+		if got := runGenerated(t, src); got != want {
+			t.Errorf("got %q, want %q\n%s", got, want, src)
+		}
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

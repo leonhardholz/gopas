@@ -667,7 +667,7 @@ func (g *gen) nameLifted(rs []*ast.Routine) {
 				g.fnGo = map[*obj]string{}
 			}
 			if _, ok := g.fnGo[o]; !ok {
-				g.fnGo[o] = g.unique(g.valName(o.name))
+				g.fnGo[o] = g.global(g.valName(o.name), o.block == g.prog)
 			}
 		}
 		g.nameLifted(r.Routines)
@@ -699,21 +699,7 @@ func (g *gen) classify(p *ast.Program) {
 	g.closure = map[*obj]bool{}
 	g.shared = map[*obj]bool{}
 	g.bodies = map[*obj]*ast.Routine{}
-	for _, r := range p.Routines {
-		if o := g.c.sigOf[r]; o != nil && o.block != nil {
-			g.prog = o.block
-			break
-		}
-	}
-	if g.prog == nil {
-		for _, op := range g.c.raw {
-			o := op.obj
-			if o != nil && o.block != nil && o.block.parent != nil && o.block.parent.parent == nil {
-				g.prog = o.block
-				break
-			}
-		}
-	}
+	g.prog = g.c.prog
 	var infos []*routInfo
 	var walk func(*ast.Routine, *routInfo)
 	walk = func(r *ast.Routine, parent *routInfo) {
@@ -3120,6 +3106,16 @@ func (g *gen) basicGo(t Type) string {
 
 // unique keeps two Pascal types that share a spelling from declaring the
 // same Go name. Nested routines can reuse a type name from an outer scope.
+// global is the Go name of a routine or an enumeration constant that is
+// declared at package level. One that belongs to a routine gets a name that no
+// Go variable has, because a variable of an enclosing routine would hide it.
+func (g *gen) global(name string, ofProgram bool) string {
+	if !ofProgram {
+		name += "_"
+	}
+	return g.unique(name)
+}
+
 func (g *gen) unique(name string) string {
 	if g.taken == nil {
 		g.taken = map[string]bool{}
@@ -3157,7 +3153,8 @@ func (g *gen) enumGo(e *enumType, name string) string {
 	if s, ok := g.enumName[k]; ok {
 		return s
 	}
-	s := g.unique(g.goName(name))
+	o := g.prog.objs[name]
+	s := g.global(g.goName(name), o != nil && o.typ == Type(e))
 	g.enumName[k] = s
 	return s
 }
