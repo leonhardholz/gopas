@@ -2089,7 +2089,7 @@ func (g *gen) writeArg(file string, a ast.WriteArg) {
 		g.line("%s.WriteChar(%s, %s)", file, g.value(a.Value), w)
 	default:
 		if _, ok := stringLen(t); ok {
-			if s, ok := a.Value.(*ast.Str); ok {
+			if s, ok := unparen(a.Value).(*ast.Str); ok {
 				g.line("%s.WriteStr(%s, %s)", file, strconv.Quote(s.Value), w)
 				return
 			}

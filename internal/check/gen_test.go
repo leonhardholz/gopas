@@ -1371,6 +1371,20 @@ begin s end.`
 	}
 }
 
+func TestWriteStringInParentheses(t *testing.T) {
+	src := `program p(output);
+const k = 'xyz';
+var s: packed array [1..3] of char;
+begin
+  s := 'abc';
+  writeln(('def'), (('gh')):4, ('ij'):1, ('c'), (s), ((k)))
+end.
+`
+	if got := runGenerated(t, src); got != "def  ghicabcxyz\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
