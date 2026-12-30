@@ -398,15 +398,9 @@ func (t *Text) WriteInt(n int, width int) {
 	t.write(pad(strconv.FormatInt(int64(n), 10), width, false))
 }
 
-// WriteReal writes x. A negative frac selects scientific notation and a
-// default width of 29. A non-negative frac selects fixed point with that
-// many digits after the point.
-//
-// Scientific form uses 17 significant digits. When a width is given and that
-// form is longer, fewer digits are used so the text fits, down to one digit
-// on each side of the point. A width too small for that shortest form is
-// ignored. Fixed point keeps the requested fraction digits and grows the
-// field when the integer part needs more room.
+// WriteReal writes x. A negative frac selects the floating-point form, whose
+// default width is 24. Otherwise frac is the number of digits after the point,
+// and a number that needs more room than width is written in full.
 func (t *Text) WriteReal(x float64, width, frac int) {
 	if frac >= 0 {
 		s := formatReal(abs(x), 'f', frac)
@@ -420,40 +414,29 @@ func (t *Text) WriteReal(x float64, width, frac int) {
 		return
 	}
 	if width < 0 {
-		width = 29
+		width = 24
 	}
-	t.write(pad(fitScientific(x, width), width, false))
+	t.write(pad(floating(x, width), width, false))
 }
 
-// fitScientific prints x in floating form. A non-negative value begins with
-// a blank where a minus sign would be. At most 17 significant digits are
-// used, and fewer when that is what fits in width. A width too small for
-// one digit on each side of the point is ignored.
-func fitScientific(x float64, width int) string {
-	const full = 16
-	sign := byte(' ')
-	ax := abs(x)
-	if x < 0 {
-		sign = '-'
-	}
-	// The sign, a digit, the point and an exponent such as E+00 take 7 columns.
-	prec := width - 7
-	if prec > full {
-		prec = full
-	}
+// floating is x as in ISO 7185, 6.9.3.4.1: a minus sign or a space, a digit,
+// the point, as many digits as width leaves room for, but at least one, and an
+// exponent of three digits.
+func floating(x float64, width int) string {
+	prec := width - 8
 	if prec < 1 {
 		prec = 1
 	}
-	s := signedSci(ax, prec, sign)
-	for len(s) > width && prec > 1 {
-		prec--
-		s = signedSci(ax, prec, sign)
+	s := formatReal(abs(x), 'E', prec)
+	if x < 0 {
+		s = "-" + s
+	} else {
+		s = " " + s
+	}
+	if n := len(s); s[n-3] == '+' || s[n-3] == '-' {
+		s = s[:n-2] + "0" + s[n-2:]
 	}
 	return s
-}
-
-func signedSci(ax float64, prec int, sign byte) string {
-	return string(sign) + formatReal(ax, 'E', prec)
 }
 
 // abs is without the sign of a negative zero, too.
@@ -467,15 +450,21 @@ func abs(x float64) float64 {
 // formatReal is strconv.FormatFloat for ax >= 0, but a value that lies in the
 // middle is rounded up as in ISO 7185, 6.9.3.4, and not to the even digit.
 func formatReal(ax float64, format byte, prec int) string {
-	digits := func(prec int) string {
+	mantissa := func(prec int) string {
 		s, _, _ := strings.Cut(strconv.FormatFloat(ax, format, prec, 64), "E")
 		return s
 	}
 	const more = 60
-	if s := digits(prec + 1); strings.HasSuffix(s, "5") && digits(prec+1+more) == s+strings.Repeat("0", more) {
-		ax += ax * 0x1p-52 // the next larger value
+	r := []byte(strconv.FormatFloat(ax, format, prec, 64))
+	s := mantissa(prec + 1)
+	if strings.HasSuffix(s, "5") && mantissa(prec+1+more) == s+strings.Repeat("0", more) {
+		// The value is in the middle. If it was rounded down, the last digit
+		// is even, so the next one needs no carry.
+		if down := strings.TrimSuffix(s[:len(s)-1], "."); strings.HasPrefix(string(r), down) {
+			r[len(down)-1]++
+		}
 	}
-	return strconv.FormatFloat(ax, format, prec, 64)
+	return string(r)
 }
 
 // WriteBool writes TRUE or FALSE. A negative width selects the default of 5.

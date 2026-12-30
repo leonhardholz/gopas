@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -35,6 +36,8 @@ func TestWhetstone(t *testing.T) {
 	t.Logf("%.2fs  %.0f MWIPS", seconds, mwips)
 }
 
+var realNumber = regexp.MustCompile(`-?[0-9]\.[0-9]+E[+-][0-9]{3}`)
+
 // checkReal compares number n on the output line that starts with label.
 // The last digits depend on the processor: on arm64, for example, Go fuses
 // a multiplication and an addition into one operation that rounds once.
@@ -45,7 +48,8 @@ func checkReal(t *testing.T, out, label string, n int, want float64) {
 		if !strings.HasPrefix(line, label) {
 			continue
 		}
-		fields := strings.Fields(strings.TrimPrefix(line, label))
+		// There is no space before a minus sign in a column of default width.
+		fields := realNumber.FindAllString(strings.TrimPrefix(line, label), -1)
 		if n >= len(fields) {
 			break
 		}
