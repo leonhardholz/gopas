@@ -328,7 +328,7 @@ func (t *Text) write(s string) {
 		return
 	}
 	if t.store == nil || t.store.bw == nil {
-		t.open(t.store == nil)
+		panic("write to a file without rewrite")
 	}
 	t.store.bw.WriteString(s)
 	t.gen = true

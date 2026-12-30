@@ -79,13 +79,13 @@ func (f *File[T]) load() {
 	f.eof = false
 }
 
-// Put appends the buffer. eof must be true.
+// Put appends the buffer. Only Rewrite opens the file for writing.
 func (f *File[T]) Put() {
 	if !f.eof {
 		panic("put when not eof")
 	}
 	if f.store == nil || f.store.bw == nil {
-		f.Rewrite()
+		panic("write to a file without rewrite")
 	}
 	if err := writeVal(f.store.bw, reflect.ValueOf(&f.Buf).Elem()); err != nil {
 		panic(err)

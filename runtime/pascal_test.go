@@ -227,7 +227,7 @@ func TestTextPut(t *testing.T) {
 	f.Put()
 }
 
-// A file without write permission can be read. A write to it stops.
+// A file without write permission can be read. A rewrite of it stops.
 func TestReadOnlyFile(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("root can write to every file")
@@ -258,9 +258,8 @@ func TestReadOnlyFile(t *testing.T) {
 		}
 	}
 	for name, fn := range map[string]func(){
-		"rewrite": f.Rewrite,
-		"write":   func() { f.WriteStr("x", -1) },
-		"typed":   g.Rewrite,
+		"text":  f.Rewrite,
+		"typed": g.Rewrite,
 	} {
 		func() {
 			defer func() {
@@ -270,6 +269,45 @@ func TestReadOnlyFile(t *testing.T) {
 			}()
 			fn()
 		}()
+	}
+}
+
+// Only rewrite opens a file for writing. Any other write stops and leaves the
+// file as it was: ISO 7185, 6.6.5.2.
+func TestWriteWithoutRewrite(t *testing.T) {
+	defer Cleanup()
+	name := filepath.Join(t.TempDir(), "file")
+	for _, reset := range []bool{false, true} {
+		if err := os.WriteFile(name, []byte("ab\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var f Text
+		var g File[byte]
+		f.Bind(name)
+		g.Bind(name)
+		if reset {
+			f.Reset()
+			for g.Reset(); !g.Eof(); {
+				g.Get()
+			}
+		}
+		for kind, write := range map[string]func(){
+			"text":  func() { f.WriteStr("x", -1) },
+			"typed": func() { g.Write('x') },
+		} {
+			func() {
+				defer func() {
+					if recover() == nil {
+						t.Errorf("%s, reset %t: the write did not stop", kind, reset)
+					}
+				}()
+				write()
+			}()
+		}
+		Cleanup()
+		if b, _ := os.ReadFile(name); string(b) != "ab\n" {
+			t.Errorf("reset %t: the file is now %q", reset, b)
+		}
 	}
 }
 
