@@ -1432,6 +1432,21 @@ begin s(a[1].x); s(b.c[2]); with a[2] do s(x); writeln(a[1].x + a[2].x + b.c[2]:
 	}
 }
 
+func TestRequiredProceduresOnPacked(t *testing.T) {
+	src := `program p(output);
+var r: packed record a: ^integer; b: file of integer end;
+begin
+  new(r.a); r.a^ := 4;
+  rewrite(r.b); write(r.b, r.a^); reset(r.b);
+  writeln(r.b^:1, eof(r.b));
+  with r do dispose(a)
+end.
+`
+	if got := runGenerated(t, src); got != "4FALSE\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

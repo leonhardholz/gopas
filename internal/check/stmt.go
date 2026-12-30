@@ -725,19 +725,10 @@ func (c *checker) threatObj(o *obj) {
 	}
 }
 
-func packedCarrier(t Type) bool {
-	if isFile(t) {
-		return true
-	}
-	_, ok := t.(*pointerType)
-	return ok
-}
-
 // forbidComponent rejects a variable parameter that is a tag field or a
 // component of a packed variable: ISO 7185, 6.6.3.3. An unpacked variable that
-// is a component of a packed one is not packed itself: 6.4.3.1. A file or a pointer still has its own
-// identity inside a packed structure; new and reset receive those in the
-// ISO acceptance test.
+// is a component of a packed one is not packed itself: 6.4.3.1. The parameters
+// of the required procedures, such as new and reset, are not variable parameters.
 func (c *checker) forbidComponent(e ast.Expr) {
 	if e == nil {
 		return
@@ -747,7 +738,7 @@ func (c *checker) forbidComponent(e ast.Expr) {
 			c.errorf(ErrTagVar)
 			return
 		}
-		if op.obj.packedField && !packedCarrier(op.typ) {
+		if op.obj.packedField {
 			c.errorf(ErrPackedVar)
 			return
 		}
@@ -765,7 +756,7 @@ func (c *checker) forbidComponent(e ast.Expr) {
 					c.errorf(ErrTagVar)
 					return
 				}
-				if rec.packed && !packedCarrier(f.typ) {
+				if rec.packed {
 					c.errorf(ErrPackedVar)
 					return
 				}
@@ -774,7 +765,7 @@ func (c *checker) forbidComponent(e ast.Expr) {
 		}
 	case *ast.Indexed:
 		if base, ok := c.raw[e.Base]; ok {
-			if a, ok := base.typ.(*arrayType); ok && a.packed && !packedCarrier(a.elem) {
+			if a, ok := base.typ.(*arrayType); ok && a.packed {
 				c.errorf(ErrPackedVar)
 				return
 			}
@@ -938,7 +929,6 @@ func (c *checker) fileArg(args []ast.Expr, textOnly bool) {
 		c.errorf(ErrNeedFile)
 		return
 	}
-	c.forbidComponent(args[0])
 	if textOnly {
 		if _, ok := op.typ.(textType); !ok {
 			c.errorf(ErrNeedText)
@@ -1052,7 +1042,6 @@ func (c *checker) newDispose(name string, args []ast.Expr) {
 	if !op.vr && !isInvalid(op.typ) && !(name == "dispose" && isPtr) {
 		c.errorf(ErrNeedPtr, name)
 	}
-	c.forbidComponent(args[0])
 	p, ok := op.typ.(*pointerType)
 	if !ok {
 		if !isInvalid(op.typ) {
