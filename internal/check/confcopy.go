@@ -84,10 +84,8 @@ func (w confine) stmts(list []ast.Stmt) bool {
 
 func (w confine) stmt(s ast.Stmt) bool {
 	switch s := s.(type) {
-	case nil, *ast.Goto:
+	case nil:
 		return true
-	case *ast.Labeled:
-		return w.stmt(s.Stmt)
 	case *ast.Assign:
 		return w.target(s.Left) && w.exprs(s.Left, s.Value)
 	case *ast.Call:
@@ -106,10 +104,7 @@ func (w confine) stmt(s ast.Stmt) bool {
 		}
 		return w.exprs(s.Vars...)
 	case *ast.Write:
-		var args []ast.Expr
-		for _, a := range s.Args {
-			args = append(args, a.Value, a.Width, a.Frac)
-		}
+		args := ast.Exprs(s)
 		if o := w.g.c.callOf[s]; o != nil && o.predef == "" {
 			return w.call(o, args)
 		}
@@ -119,28 +114,9 @@ func (w confine) stmt(s ast.Stmt) bool {
 			return false
 		}
 		return w.exprs(args...)
-	case *ast.Compound:
-		return w.stmts(s.Body)
-	case *ast.If:
-		return w.exprs(s.Cond) && w.stmt(s.Then) && w.stmt(s.Else)
-	case *ast.While:
-		return w.exprs(s.Cond) && w.stmt(s.Body)
-	case *ast.Repeat:
-		return w.stmts(s.Body) && w.exprs(s.Cond)
-	case *ast.For:
-		// The control variable is a local of the routine with the loop.
-		return w.exprs(s.From, s.To) && w.stmt(s.Body)
-	case *ast.Case:
-		for _, arm := range s.Arms {
-			if !w.stmt(arm.Stmt) {
-				return false
-			}
-		}
-		return w.exprs(s.Expr)
-	case *ast.With:
-		return w.exprs(s.Recs...) && w.stmt(s.Body)
 	default:
-		return false
+		// The control variable of a for statement is a local of its routine.
+		return w.exprs(ast.Exprs(s)...) && w.stmts(ast.Inner(s))
 	}
 }
 
@@ -156,7 +132,7 @@ func (w confine) exprs(list ...ast.Expr) bool {
 
 func (w confine) expr(e ast.Expr) bool {
 	switch e := e.(type) {
-	case nil, *ast.Int, *ast.Real, *ast.Str, *ast.Nil:
+	case nil:
 		return true
 	case *ast.Name:
 		// A function without parameters is called by its name alone.
@@ -167,27 +143,8 @@ func (w confine) expr(e ast.Expr) bool {
 		return true
 	case *ast.CallExpr:
 		return w.call(w.g.c.callOf[e], e.Args)
-	case *ast.Paren:
-		return w.expr(e.X)
-	case *ast.Unary:
-		return w.expr(e.X)
-	case *ast.Binary:
-		return w.exprs(e.Left, e.Right)
-	case *ast.Indexed:
-		return w.expr(e.Base) && w.exprs(e.Indexes...)
-	case *ast.Select:
-		return w.expr(e.Base)
-	case *ast.Deref:
-		return w.expr(e.Base)
-	case *ast.SetLit:
-		for _, el := range e.Elems {
-			if !w.exprs(el.Low, el.High) {
-				return false
-			}
-		}
-		return true
 	default:
-		return false
+		return w.exprs(ast.Operands(e)...)
 	}
 }
 

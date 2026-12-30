@@ -333,28 +333,10 @@ func hasLabel(labels []string, l string) bool {
 // eachGoto calls f with the label of every goto in body.
 func eachGoto(body []ast.Stmt, f func(label string)) {
 	for _, s := range body {
-		switch s := s.(type) {
-		case *ast.Goto:
+		if s, ok := s.(*ast.Goto); ok {
 			f(s.Label)
-		case *ast.Labeled:
-			eachGoto([]ast.Stmt{s.Stmt}, f)
-		case *ast.Compound:
-			eachGoto(s.Body, f)
-		case *ast.If:
-			eachGoto([]ast.Stmt{s.Then, s.Else}, f)
-		case *ast.While:
-			eachGoto([]ast.Stmt{s.Body}, f)
-		case *ast.Repeat:
-			eachGoto(s.Body, f)
-		case *ast.For:
-			eachGoto([]ast.Stmt{s.Body}, f)
-		case *ast.Case:
-			for _, arm := range s.Arms {
-				eachGoto([]ast.Stmt{arm.Stmt}, f)
-			}
-		case *ast.With:
-			eachGoto([]ast.Stmt{s.Body}, f)
 		}
+		eachGoto(ast.Inner(s), f)
 	}
 }
 
@@ -605,7 +587,6 @@ func (g *gen) funcBody(r *ast.Routine) {
 		g.line("var %s %s", g.resultVar(o), g.goType(result))
 	}
 	g.pushUses()
-	g.trackParams(o)
 	g.prologue(o.params)
 	g.block(&r.Block, result)
 	g.ind--
@@ -632,24 +613,6 @@ func (g *gen) fnName(o *obj) string {
 		return n
 	}
 	return g.valName(o.name)
-}
-
-// trackParams records the routine's parameters and bound identifiers.
-func (g *gen) trackParams(o *obj) {
-	if o == nil {
-		return
-	}
-	for _, p := range o.params {
-		name := g.valName(p.name)
-		var ob *obj
-		if o.inner != nil {
-			ob = o.inner.objs[p.name]
-		}
-		g.track(ob, name)
-		for _, b := range p.bounds {
-			g.track(b, g.valName(b.name))
-		}
-	}
 }
 
 func (g *gen) reserve(name string) {
@@ -709,7 +672,10 @@ func (g *gen) classify(p *ast.Program) {
 		}
 		g.bodies[o] = r
 		info := &routInfo{obj: o, parent: parent, labels: r.Labels}
-		g.scanRoutine(o, r, info)
+		for _, d := range r.Consts {
+			g.scanExprs([]ast.Expr{d.Value}, info)
+		}
+		g.scanStmts(r.Body, info)
 		infos = append(infos, info)
 		for _, n := range r.Routines {
 			walk(n, info)
@@ -736,85 +702,30 @@ func (g *gen) classify(p *ast.Program) {
 	}
 }
 
-func (g *gen) scanRoutine(o *obj, r *ast.Routine, info *routInfo) {
-	for _, d := range r.Consts {
-		g.scanExpr(o, d.Value, info)
-	}
-	for _, d := range r.Types {
-		g.scanType(o, d.Type, info)
-	}
-	for _, d := range r.Vars {
-		g.scanType(o, d.Type, info)
-	}
-	g.scanStmts(o, r.Body, r.Labels, info)
-}
-
-func (g *gen) scanStmts(o *obj, body []ast.Stmt, labels []string, info *routInfo) {
+func (g *gen) scanStmts(body []ast.Stmt, info *routInfo) {
 	for _, s := range body {
-		g.scanStmt(o, s, labels, info)
-	}
-}
-
-func (g *gen) scanStmt(o *obj, s ast.Stmt, labels []string, info *routInfo) {
-	if s == nil {
-		return
-	}
-	switch s := s.(type) {
-	case *ast.Assign:
-		g.scanExpr(o, s.Left, info)
-		g.scanExpr(o, s.Value, info)
-	case *ast.Read:
+		if s == nil {
+			continue
+		}
 		g.noteRoutine(g.c.callOf[s], info)
-		for _, v := range s.Vars {
-			g.scanExpr(o, v, info)
-		}
-	case *ast.Call:
-		g.noteRoutine(g.c.callOf[s], info)
-		for _, a := range s.Args {
-			g.scanExpr(o, a, info)
-		}
-	case *ast.Write:
-		g.noteRoutine(g.c.callOf[s], info)
-		for _, a := range s.Args {
-			g.scanExpr(o, a.Value, info)
-			g.scanExpr(o, a.Width, info)
-			g.scanExpr(o, a.Frac, info)
-		}
-	case *ast.Compound:
-		g.scanStmts(o, s.Body, labels, info)
-	case *ast.If:
-		g.scanExpr(o, s.Cond, info)
-		g.scanStmt(o, s.Then, labels, info)
-		g.scanStmt(o, s.Else, labels, info)
-	case *ast.While:
-		g.scanExpr(o, s.Cond, info)
-		g.scanStmt(o, s.Body, labels, info)
-	case *ast.Repeat:
-		g.scanStmts(o, s.Body, labels, info)
-		g.scanExpr(o, s.Cond, info)
-	case *ast.For:
-		g.scanExpr(o, s.From, info)
-		g.scanExpr(o, s.To, info)
-		g.scanStmt(o, s.Body, labels, info)
-	case *ast.Case:
-		g.scanExpr(o, s.Expr, info)
-		for _, arm := range s.Arms {
-			for _, lab := range arm.Labels {
-				g.scanExpr(o, lab, info)
-			}
-			g.scanStmt(o, arm.Stmt, labels, info)
-		}
-	case *ast.With:
-		for _, rec := range s.Recs {
-			g.scanExpr(o, rec, info)
-		}
-		g.scanStmt(o, s.Body, labels, info)
-	case *ast.Labeled:
-		g.scanStmt(o, s.Stmt, labels, info)
-	case *ast.Goto:
-		if !hasLabel(labels, s.Label) {
+		if s, ok := s.(*ast.Goto); ok && !hasLabel(info.labels, s.Label) {
 			g.closeForGoto(info, s.Label)
 		}
+		g.scanExprs(ast.Exprs(s), info)
+		g.scanStmts(ast.Inner(s), info)
+	}
+}
+
+func (g *gen) scanExprs(list []ast.Expr, info *routInfo) {
+	for _, e := range list {
+		if e == nil {
+			continue
+		}
+		g.noteRoutine(g.c.callOf[e], info)
+		if e, ok := e.(*ast.Name); ok {
+			g.noteName(e, info)
+		}
+		g.scanExprs(ast.Operands(e), info)
 	}
 }
 
@@ -830,80 +741,8 @@ func (g *gen) closeForGoto(info *routInfo, label string) {
 	}
 }
 
-func (g *gen) scanExpr(o *obj, e ast.Expr, info *routInfo) {
-	if e == nil {
-		return
-	}
-	switch e := e.(type) {
-	case *ast.Name:
-		g.noteName(o, e, info)
-	case *ast.CallExpr:
-		g.noteRoutine(g.c.callOf[e], info)
-		for _, a := range e.Args {
-			g.scanExpr(o, a, info)
-		}
-	case *ast.Paren:
-		g.scanExpr(o, e.X, info)
-	case *ast.Unary:
-		g.scanExpr(o, e.X, info)
-	case *ast.Binary:
-		g.scanExpr(o, e.Left, info)
-		g.scanExpr(o, e.Right, info)
-	case *ast.Indexed:
-		g.scanExpr(o, e.Base, info)
-		for _, ix := range e.Indexes {
-			g.scanExpr(o, ix, info)
-		}
-	case *ast.Select:
-		g.scanExpr(o, e.Base, info)
-	case *ast.Deref:
-		g.scanExpr(o, e.Base, info)
-	case *ast.SetLit:
-		for _, el := range e.Elems {
-			g.scanExpr(o, el.Low, info)
-			g.scanExpr(o, el.High, info)
-		}
-	}
-}
-
-func (g *gen) scanType(o *obj, t ast.Type, info *routInfo) {
-	switch t := t.(type) {
-	case *ast.Subrange:
-		g.scanExpr(o, t.Low, info)
-		g.scanExpr(o, t.High, info)
-	case *ast.Array:
-		for _, ix := range t.Index {
-			g.scanType(o, ix, info)
-		}
-		g.scanType(o, t.Elem, info)
-	case *ast.Set:
-		g.scanType(o, t.Base, info)
-	case *ast.File:
-		g.scanType(o, t.Elem, info)
-	case *ast.Record:
-		g.scanFields(o, t.Fields, info)
-	}
-}
-
-func (g *gen) scanFields(o *obj, f *ast.FieldList, info *routInfo) {
-	if f == nil {
-		return
-	}
-	for _, field := range f.Fixed {
-		g.scanType(o, field.Type, info)
-	}
-	if f.Variant == nil {
-		return
-	}
-	for _, arm := range f.Variant.Arms {
-		for _, lab := range arm.Labels {
-			g.scanExpr(o, lab, info)
-		}
-		g.scanFields(o, arm.Fields, info)
-	}
-}
-
-func (g *gen) noteName(routine *obj, e *ast.Name, info *routInfo) {
+func (g *gen) noteName(e *ast.Name, info *routInfo) {
+	routine := info.obj
 	op := g.op(e)
 	o := op.obj
 	if o == nil {
@@ -1231,29 +1070,13 @@ func (g *gen) collectFrames(body []ast.Stmt) []*labFrame {
 		}
 	}
 	walk = func(s ast.Stmt) {
-		if s == nil {
-			return
-		}
-		switch s := s.(type) {
-		case *ast.Labeled:
-			walk(s.Stmt)
-		case *ast.Compound:
-			walkBody(s.Body)
-		case *ast.If:
-			walk(s.Then)
-			walk(s.Else)
-		case *ast.While:
-			walk(s.Body)
-		case *ast.Repeat:
-			walkBody(s.Body)
-		case *ast.For:
-			walk(s.Body)
-		case *ast.Case:
-			for _, arm := range s.Arms {
-				walk(arm.Stmt)
+		switch s.(type) {
+		case *ast.Compound, *ast.Repeat:
+			walkBody(ast.Inner(s))
+		default:
+			for _, in := range ast.Inner(s) {
+				walk(in)
 			}
-		case *ast.With:
-			walk(s.Body)
 		}
 	}
 	walkBody(body)
@@ -2192,7 +2015,7 @@ func (g *gen) value(e ast.Expr) string {
 		return g.value(p.X)
 	}
 	op := g.op(e)
-	if isSetType(op.typ) || isEmptySet(op.typ) {
+	if isSetType(op.typ) || isEmpty(op.typ) {
 		return g.setBits(e)
 	}
 	switch e := e.(type) {
@@ -2295,7 +2118,7 @@ func (g *gen) procArg(n *ast.Name) string {
 
 func (g *gen) binary(e *ast.Binary) string {
 	lt, rt := g.op(e.Left).typ, g.op(e.Right).typ
-	if isSetType(lt) || isSetType(rt) || isEmptySet(lt) || isEmptySet(rt) {
+	if isSetType(lt) || isSetType(rt) || isEmpty(lt) || isEmpty(rt) {
 		return g.setOp(e)
 	}
 	ln, lok := stringLen(lt)
@@ -2435,13 +2258,7 @@ func (g *gen) strCmp(op string, l, r ast.Expr) string {
 // strSlice is the bytes of a Pascal string. A literal is not addressable,
 // so it is stored in a temporary by taking its address.
 func (g *gen) strSlice(e ast.Expr) string {
-	for {
-		p, ok := e.(*ast.Paren)
-		if !ok {
-			break
-		}
-		e = p.X
-	}
+	e = unparen(e)
 	if s, ok := e.(*ast.Str); ok {
 		return "(&" + g.strLit(s.Value) + ")[:]"
 	}
@@ -2598,13 +2415,7 @@ func pascal(e ast.Expr) string {
 // storeTarget is the left-hand side of an assignment. Storing a whole
 // variable does not count as a use; storing through it does.
 func (g *gen) storeTarget(e ast.Expr) string {
-	for {
-		p, ok := e.(*ast.Paren)
-		if !ok {
-			break
-		}
-		e = p.X
-	}
+	e = unparen(e)
 	if n, ok := e.(*ast.Name); ok {
 		if name, ok := g.bareName(n); ok {
 			return name
@@ -2825,9 +2636,6 @@ func (g *gen) fromInt(t Type, expr string) string {
 		if _, ok := host(t).(*enumType); ok {
 			return g.goType(host(t)) + "(" + expr + ")"
 		}
-		if name, ok := g.names[t]; ok && name != "" && host(t) != t {
-			return expr
-		}
 		return expr
 	}
 }
@@ -2919,11 +2727,6 @@ func (s *confSchema) leaf() Type {
 
 func isSetType(t Type) bool {
 	_, ok := t.(*setType)
-	return ok
-}
-
-func isEmptySet(t Type) bool {
-	_, ok := t.(emptySetType)
 	return ok
 }
 

@@ -1110,42 +1110,13 @@ func variantByLabel(part *variantPart, n int64) *variantArm {
 
 func (c *checker) collectFors(stmts []ast.Stmt) []*obj {
 	var out []*obj
-	var walk func(ast.Stmt)
-	walk = func(s ast.Stmt) {
-		if s == nil {
-			return
-		}
-		switch s := s.(type) {
-		case *ast.For:
+	for _, s := range stmts {
+		if s, ok := s.(*ast.For); ok {
 			if o := c.lookup(s.Name); o != nil && o.kind == kindVar && o.fromVar && varInBlock(o, c.scope) {
 				out = append(out, o)
 			}
-			walk(s.Body)
-		case *ast.Labeled:
-			walk(s.Stmt)
-		case *ast.Compound:
-			for _, st := range s.Body {
-				walk(st)
-			}
-		case *ast.If:
-			walk(s.Then)
-			walk(s.Else)
-		case *ast.While:
-			walk(s.Body)
-		case *ast.Repeat:
-			for _, st := range s.Body {
-				walk(st)
-			}
-		case *ast.Case:
-			for _, arm := range s.Arms {
-				walk(arm.Stmt)
-			}
-		case *ast.With:
-			walk(s.Body)
 		}
-	}
-	for _, s := range stmts {
-		walk(s)
+		out = append(out, c.collectFors(ast.Inner(s))...)
 	}
 	return out
 }

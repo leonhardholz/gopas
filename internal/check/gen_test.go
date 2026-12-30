@@ -1662,6 +1662,32 @@ begin new(a); with a^ do begin x := 1; dispose(f) end; writeln('no error') end.
 	}
 }
 
+func TestConstantsOfOuterRoutine(t *testing.T) {
+	for want, src := range map[string]string{
+		"b\n3 7\n": `program p(output);
+procedure a;
+  const k = 7; m = 'b';
+  type e = (one, two);
+  var n: integer;
+  procedure b(c: char; x: e);
+    type s = 1..k; r = record case s of 1, 3, 4, 5, 6, k: (i: integer); 2: (j: integer) end;
+    var v: array[1..k] of integer; w: r;
+  begin
+    case c of 'a': writeln('a'); m: writeln('b') end;
+    case x of two: v[k] := 3; one: v[k] := 4 end;
+    w.i := k;
+    writeln(v[k]:1, w.i:2)
+  end;
+begin n := 1; b('b', two) end;
+begin a end.
+`,
+	} {
+		if got := runGenerated(t, src); got != want {
+			t.Errorf("got %q, want %q\n%s", got, want, src)
+		}
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
@@ -2023,10 +2049,8 @@ end.
 	if strings.Contains(out, "_ = &") {
 		t.Fatalf("address taken to silence an unused name\n%s", out)
 	}
-	if !strings.Contains(out, "_ = b") {
-		t.Fatalf("unused parameter was not discarded\n%s", out)
-	}
-	if strings.Contains(out, "_ = a") || strings.Contains(out, "_ = c") {
+	// Go accepts an unused parameter.
+	if strings.Contains(out, "_ = a") || strings.Contains(out, "_ = b") || strings.Contains(out, "_ = c") {
 		t.Fatalf("a read name was discarded\n%s", out)
 	}
 	if got := runGenerated(t, src); got != "3\n7\n" {
