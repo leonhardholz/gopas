@@ -351,7 +351,7 @@ func compile(dir, bin string, sigs <-chan os.Signal) error {
 	cmd.Dir = dir
 	// A signal can end the go command before it removes its own files. Here
 	// they go with the module.
-	cmd.Env = append(os.Environ(), "GOTMPDIR="+dir)
+	cmd.Env = append(os.Environ(), "GOTMPDIR="+dir, "GOWORK=off")
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := runChild(cmd, sigs); err != nil {

@@ -101,6 +101,20 @@ func TestRunHello(t *testing.T) {
 	}
 }
 
+// The module of a program is not part of the user's workspace.
+func TestBuildInWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	work := filepath.Join(dir, "go.work")
+	if err := os.WriteFile(work, []byte("go 1.18\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOWORK", work)
+	hello := filepath.Join("..", "..", "testdata", "ok", "hello.pas")
+	if err := run([]string{"-b", filepath.Join(dir, "hello"), hello}, stdio{}); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestRunUsesCurrentDirectory(t *testing.T) {
 	path := writePascal(t, `program t(dat, res);
 var dat, res: text; c: char;
