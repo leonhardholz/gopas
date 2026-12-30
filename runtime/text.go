@@ -140,21 +140,18 @@ func (s *store) close() {
 // Any other text file is a disk file. Rewrite truncates it and Reset reads it
 // from the first byte. Reads and writes go through a buffer.
 type Text struct {
-	buf      byte // The buffer variable. Use Cur, which loads it.
-	name     string
-	out      io.Writer
-	store    *store
-	br       *bufio.Reader
-	eof      bool
-	gen      bool
-	ready    bool
-	line     bool
-	implicit bool
-	past     bool
-	saw      bool
-	endedNL  bool
-	partial  bool // the line being written has no end yet
-	prompt   *Text
+	buf     byte // The buffer variable. Use Cur, which loads it.
+	name    string
+	out     io.Writer
+	store   *store
+	br      *bufio.Reader
+	eof     bool
+	gen     bool
+	ready   bool
+	line    bool
+	inLine  bool // the last character read was not the end of a line
+	partial bool // the line being written has no end yet
+	prompt  *Text
 }
 
 // Output is the program parameter output. Writes are buffered and flushed
@@ -185,10 +182,7 @@ func (t *Text) Rewrite() {
 	t.eof = true
 	t.ready = false
 	t.line = false
-	t.implicit = false
-	t.past = false
-	t.saw = false
-	t.endedNL = false
+	t.inLine = false
 	t.br = nil
 	if t.out != nil {
 		t.gen = false
@@ -208,11 +202,8 @@ func (t *Text) Reset() {
 		}
 	}
 	t.ready = false
-	t.implicit = false
-	t.past = false
 	t.line = false
-	t.saw = false
-	t.endedNL = false
+	t.inLine = false
 	t.buf = 0
 	t.gen = false
 	if t.out != nil {
@@ -262,7 +253,7 @@ func (t *Text) Get() {
 	if t.eof {
 		panic("get past eof")
 	}
-	t.advance()
+	t.ready = false
 }
 
 // prepare loads the buffer variable. A line marker is presented as a space.
@@ -283,45 +274,19 @@ func (t *Text) prepare() {
 		t.prompt.Flush()
 	}
 	b, err := t.br.ReadByte()
-	if err != nil {
-		if t.saw && !t.endedNL && !t.past {
-			t.eof = false
-			t.line = true
-			t.buf = ' '
-			t.implicit = true
-			return
-		}
-		t.eof = true
-		t.line = false
-		t.buf = 0
-		t.implicit = false
-		return
-	}
 	if b == '\r' {
 		// A file from Windows ends a line with two characters.
 		if next, err := t.br.Peek(1); err == nil && next[0] == '\n' {
 			b, _ = t.br.ReadByte()
 		}
 	}
-	t.saw = true
-	t.endedNL = b == '\n'
-	t.eof = false
-	t.implicit = false
-	if b == '\n' {
-		t.line = true
-		t.buf = ' '
-		return
-	}
-	t.line = false
+	t.eof = err != nil && !t.inLine
+	t.line = err != nil && t.inLine || err == nil && b == '\n'
+	t.inLine = err == nil && !t.line
 	t.buf = b
-}
-
-func (t *Text) advance() {
-	if t.implicit {
-		t.implicit = false
-		t.past = true
+	if t.line {
+		t.buf = ' '
 	}
-	t.ready = false
 }
 
 func (t *Text) write(s string) {
@@ -520,7 +485,7 @@ func (t *Text) ReadChar() byte {
 		panic("read past eof")
 	}
 	c := t.buf
-	t.advance()
+	t.ready = false
 	return c
 }
 
@@ -539,7 +504,7 @@ func (t *Text) ReadInt() int {
 		}
 		n = n*10 - d
 		found = true
-		t.advance()
+		t.ready = false
 	}
 	if !found {
 		t.badNumber(sign, "an integer")
@@ -598,7 +563,7 @@ func (t *Text) digitAhead(signed bool) bool {
 func (t *Text) take(b []byte) []byte {
 	t.prepare()
 	b = append(b, t.buf)
-	t.advance()
+	t.ready = false
 	return b
 }
 
@@ -634,7 +599,7 @@ func (t *Text) skipBlank() {
 		if t.eof || (!t.line && t.buf != ' ' && t.buf != '\t') {
 			return
 		}
-		t.advance()
+		t.ready = false
 	}
 }
 
@@ -649,7 +614,7 @@ func (t *Text) ReadLn() {
 			return
 		}
 		marker := t.line
-		t.advance()
+		t.ready = false
 		if marker {
 			return
 		}
