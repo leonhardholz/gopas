@@ -1463,6 +1463,17 @@ end.
 	}
 }
 
+func TestCaseLabelPlace(t *testing.T) {
+	src := "program p;\nvar i: integer;\nbegin\n  case i of\n    1: ;\n    2, 1: ;\n    'a': ;\n    3: \n  end\nend.\n"
+	var got []string
+	for _, e := range Check(parseSource(t, src)) {
+		got = append(got, fmt.Sprintf("%d:%d %d", e.Line, e.Col, e.Code))
+	}
+	if want := "[6:8 156 7:5 147]"; fmt.Sprint(got) != want {
+		t.Errorf("got %v, want %s", got, want)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;

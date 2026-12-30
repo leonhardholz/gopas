@@ -356,7 +356,7 @@ compile	iso7185prt1821.pas	12	5	101	Identifier declared twice	101	identifier 'i'
 compile	iso7185prt1822.pas	12	9	101	Identifier declared twice	101	identifier 'myvar' declared twice
 compile	iso7185prt1823.pas	23	7	199	Var parameter must be same type	199	variable parameter type mismatch	23	4
 compile	iso7185prt1824.pas	17	3	129	Type conflict of operands	145	type conflict	15	4
-compile	iso7185prt1825.pas	20	10	147	Label type incompatible with selecting expression	147	case label type incompatible	16	4
+compile	iso7185prt1825.pas	20	10	147	Label type incompatible with selecting expression	147	case label type incompatible	20	7
 compile	iso7185prt1826.pas	11	31	190	File component may not contain other files	190	file component contains a file	11	8
 compile	iso7185prt1827.pas	18	17	190	File component may not contain other files	190	file component contains a file	18	8
 runtime	iso7185prt1828.pas	20	0	0	Value out of range	0	
@@ -423,7 +423,7 @@ compile	iso7185prt1905.pas	21	11	144	Illegal type of expression	135	condition mu
 compile	iso7185prt1906.pas	19	13	144	Illegal type of expression	135	condition must be boolean	19	4
 compile	iso7185prt1907a.pas	11	24	109	Type must not be real	107	subrange bounds are not the same ordinal type	11	19
 compile	iso7185prt1907b.pas	11	28	107	Incompatible subrange types	107	subrange bounds are not the same ordinal type	11	19
-compile	iso7185prt1908.pas	18	10	147	Label type incompatible with selecting expression	147	case label type incompatible	16	4
+compile	iso7185prt1908.pas	18	10	147	Label type incompatible with selecting expression	147	case label type incompatible	18	7
 complete	iso7185prt1909.pas	19	0	0	Value out of range	0	
 compile	iso7185prt1911.pas	12	7	2	Identifier expected	0	
 compile	iso7185prt1912.pas	12	9	6	Illegal symbol	6	expected '.', '..', 'E' or digit

@@ -208,10 +208,10 @@ func (c *checker) caseStmt(s *ast.Case) {
 				continue
 			}
 			if !ordinal(v.typ) || !compatible(v.typ, op.typ) {
-				c.errorf(ErrCaseLabel)
+				c.at(lab, func() { c.errorf(ErrCaseLabel) })
 			} else if v.known {
 				if seen[v.n] {
-					c.errorf(ErrDupCase)
+					c.at(lab, func() { c.errorf(ErrDupCase) })
 				}
 				seen[v.n] = true
 			}
