@@ -153,6 +153,7 @@ type Text struct {
 	past     bool
 	saw      bool
 	endedNL  bool
+	partial  bool // the line being written has no end yet
 	prompt   *Text
 }
 
@@ -195,6 +196,7 @@ func (t *Text) Rewrite() {
 	}
 	t.open(true)
 	t.gen = true
+	t.partial = false
 }
 
 // Reset reads the file from the first character. Standard input may be a pipe
@@ -323,6 +325,9 @@ func (t *Text) advance() {
 }
 
 func (t *Text) write(s string) {
+	if s != "" {
+		t.partial = s[len(s)-1] != '\n'
+	}
 	if t.out != nil {
 		io.WriteString(t.out, s)
 		return
@@ -343,9 +348,14 @@ func (t *Text) Ln() {
 	}
 }
 
-// Page writes a form feed. An external writer is flushed.
+// Page ends the line being written and writes a form feed, which is not part of
+// a line: ISO 7185, 6.9.5. An external writer is flushed.
 func (t *Text) Page() {
+	if t.partial {
+		t.write("\n")
+	}
 	t.write("\f")
+	t.partial = false
 	if t.out != nil {
 		t.Flush()
 	}

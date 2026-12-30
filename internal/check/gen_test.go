@@ -1316,6 +1316,27 @@ end.
 	}
 }
 
+// Page ends a line only when one was begun. A rewrite of output changes nothing.
+func TestPageEndsLine(t *testing.T) {
+	src := `program p(output);
+var f: text; c: char; n: integer;
+begin
+  page; write('a'); page; page; writeln('b'); page; write('c');
+  rewrite(output); page; writeln('d');
+  rewrite(f); write(f, 'x'); rewrite(f); page(f); write(f, 'a'); page(f); write(f, 'b');
+  reset(f); n := 0;
+  while not eof(f) do begin
+    while not eoln(f) do begin read(f, c); if ord(c) <> 12 then write(c) end;
+    readln(f); n := n + 1
+  end;
+  writeln(n:2)
+end.
+`
+	if got, want := runGenerated(t, src), "\fa\n\f\fb\n\fc\n\fd\nab 2\n"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestStringOrder(t *testing.T) {
 	src := `program p(output);
 var s, t: packed array [1..4] of char;
